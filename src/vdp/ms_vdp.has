@@ -30,6 +30,8 @@
 	.xref	ms_vdp_slice_exec
 	.xref	ms_vdp_vsync_draw
 	.xref	ms_vdp_sprite_sync_pcg_shadow
+	.xref	write_vram_TEXT1,write_vram_TEXT2,write_vram_MULTICOLOR
+	.xref	write_vram_DEFAULT,write_vram_SCREEN10,write_vram_SCREEN12
 	.xref	ms_vdp_gram_line_ofs	* SCREEN 6/7 の GRAM の書き込み先 (ms_vdp.c)
 
 	;.xdef	ms_vdp
@@ -49,6 +51,7 @@
 	.xdef	set_GRAPHIC6_mac
 	.xdef	set_GRAPHIC7_mac
 
+	.xdef	w_TEXT1_c,w_TEXT2_c,w_MULTICOLOR_c,w_DEFAULT_c,w_SCREEN10_c,w_SCREEN12_c
 	.xdef	w_GRAPHIC1_mac
 	.xdef	w_GRAPHIC2_mac
 	.xdef	w_GRAPHIC3_mac
@@ -906,15 +909,13 @@ ms_vdp_update_gram_addr:
 
 write_vdp_0:				* VRAM への書き込み
 	; 画面モードごとのVRAM書き込み処理を呼び出す
+	; 書き込み処理はすべてレジスタ渡し (a5 ＝ ms_vdp_t、d1.b ＝ 書き込む値) なので、
+	; 引数も戻り番地も積まずに直接跳ぶ。C で書かれたモードは w_*_c が積み直す
 	andi.l	#$000000ff,d1
-	move.l	d1,-(sp)		* 書き込む値を引数2に
 	movea.l	ms_vdp_shared,a5	* ms_vdp_t へのポインタを取得
-	move.l	a5,-(sp)		* 構造体のアドレスを引数1に
 	movea.l	offset_ms_vdp_current_mode(a5),a0
 	movea.l	offset_ms_vdp_write_vram(a0),a0
-	jsr	(a0)
-	lea.l	8(sp),sp
-	rts
+	jmp	(a0)
 
 
 write_vdp_1:
@@ -2212,20 +2213,63 @@ w_p_name_tx2_mac:
 	move.l	(sp)+,d4
 	rts
 
-w_GRAPHIC1_mac:
-	link	a6,#-4
-	movem.l	d1-d3/a0-a5,-(sp)
+*
+*	C で書かれた画面モードの VRAM 書き込みへの橋渡し。
+*	write_vdp_0 は全モードをレジスタ渡し (a5 ＝ ms_vdp_t、d1.b ＝ 書き込む値) で呼ぶので、
+*	ここで C の引数をスタックに積み直す。
+*
+w_TEXT1_c:
+	move.l	d1,-(sp)			* 第2引数 書き込む値
+	move.l	a5,-(sp)			* 第1引数 構造体のアドレス
+	jsr	write_vram_TEXT1
+	lea.l	8(sp),sp
+	rts
 
-	move.l	8(a6),d1
-	movea.l	ms_vdp_shared,a5		* ms_vdp_t へのポインタを取得
+w_TEXT2_c:
+	move.l	d1,-(sp)			* 第2引数 書き込む値
+	move.l	a5,-(sp)			* 第1引数 構造体のアドレス
+	jsr	write_vram_TEXT2
+	lea.l	8(sp),sp
+	rts
+
+w_MULTICOLOR_c:
+	move.l	d1,-(sp)			* 第2引数 書き込む値
+	move.l	a5,-(sp)			* 第1引数 構造体のアドレス
+	jsr	write_vram_MULTICOLOR
+	lea.l	8(sp),sp
+	rts
+
+w_DEFAULT_c:
+	move.l	d1,-(sp)			* 第2引数 書き込む値
+	move.l	a5,-(sp)			* 第1引数 構造体のアドレス
+	jsr	write_vram_DEFAULT
+	lea.l	8(sp),sp
+	rts
+
+w_SCREEN10_c:
+	move.l	d1,-(sp)			* 第2引数 書き込む値
+	move.l	a5,-(sp)			* 第1引数 構造体のアドレス
+	jsr	write_vram_SCREEN10
+	lea.l	8(sp),sp
+	rts
+
+w_SCREEN12_c:
+	move.l	d1,-(sp)			* 第2引数 書き込む値
+	move.l	a5,-(sp)			* 第1引数 構造体のアドレス
+	jsr	write_vram_SCREEN12
+	lea.l	8(sp),sp
+	rts
+
+*
+*	SCREEN 1 の VRAM 書き込み
+*
+*	引数はレジスタで渡す。a5 ＝ ms_vdp_t へのポインタ、d1.b ＝ 書き込む値。
+*	write_vdp_0 からのみ呼ばれるため、d0-d3 / a0-a2 / a5 を壊してよい。
+*
+w_GRAPHIC1_mac:
 	movea.l	offset_ms_vdp_vram(a5),a0
 	move.l	offset_ms_vdp_vram_addr(a5),d0	* D0 ・・書き込むVRAMアドレス
-	.if DIFFDRAW=1 ;差分描画の実験
-	move.b	0(a0,d0.l),d2
-	sub.b	d1,d2
-	move.b	d2,-2(a6)			* 差分フラグをセット
-	.endif
-	move.b	(a0,d0.l),-4(a6)		* 以前の値を保存
+	move.b	(a0,d0.l),d3			* 以前の値を保存
 	move.b	d1,(a0,d0.l)			* VRAM へ書き込み
 
 ; colortbl_baddrと一致していたらカラーテーブルへの書き込み
@@ -2236,11 +2280,11 @@ w_GRAPHIC1_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_color_GR1			* カラーテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -2253,11 +2297,11 @@ w_GRAPHIC1_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_attr			* スプライトアトリビュートテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -2270,11 +2314,11 @@ w_GRAPHIC1_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分描画の実験
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	@f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_p_name_GR1			* パターンネームテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -2299,11 +2343,11 @@ w_GRAPHIC1_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分描画の実験
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	@f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_p_gene_GR1			* パターンジェネレータテーブルへの書き込み
 
 @@:	* VRAM書き込みアドレスをインクリメント
@@ -2315,8 +2359,6 @@ w_GRAPHIC1_mac:
 	or.w	d2,d0
 	move.l	d0,offset_ms_vdp_vram_addr(a5)
 
-	movem.l	(sp)+,d1-d3/a0-a5
-	unlk	a6
 	rts
 
 w_color_GR1:
@@ -2432,20 +2474,16 @@ w_p_name_GR1:
 	rts
 
 
+*
+*	SCREEN 2 / SCREEN 4 の VRAM 書き込み
+*
+*	引数はレジスタで渡す。a5 ＝ ms_vdp_t へのポインタ、d1.b ＝ 書き込む値。
+*	write_vdp_0 からのみ呼ばれるため、d0-d3 / a0-a2 / a5 を壊してよい。
+*
 w_GRAPHIC2_mac:
-	link	a6,#-4
-	movem.l	d1-d3/a0-a5,-(sp)
-
-	move.l	8(a6),d1
-	movea.l	ms_vdp_shared,a5		* ms_vdp_t へのポインタを取得
 	movea.l	offset_ms_vdp_vram(a5),a0
 	move.l	offset_ms_vdp_vram_addr(a5),d0			* D0 ・・書き込むアドレス
-	.if DIFFDRAW=1 ;差分描画の実験
-	move.b	0(a0,d0.l),d2
-	sub.b	d1,d2
-	move.b	d2,-2(a6)			* 差分フラグをセット
-	.endif
-	move.b	(a0,d0.l),-4(a6)		* 以前の値を保存
+	move.b	(a0,d0.l),d3			* 以前の値を保存
 	move.b	d1,(a0,d0.l)			* VRAM へ書き込み
 
 ; sprattrtbl_baddrと一致していたらスプライトアトリビュートテーブルへの書き込み
@@ -2456,11 +2494,11 @@ w_GRAPHIC2_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_attr			* スプライトアトリビュートテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -2473,11 +2511,11 @@ w_GRAPHIC2_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_p_name_GR2			* パターンネームテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -2490,11 +2528,11 @@ w_GRAPHIC2_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_p_gene			* スプライトパターンジェネレータテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -2507,11 +2545,11 @@ w_GRAPHIC2_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_p_gene_GR2			* パターンジェネレータテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -2523,11 +2561,11 @@ w_GRAPHIC2_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_color_GR2			* カラーテーブルへの書き込み
 
 @@:	* VRAM書き込みアドレスをインクリメント
@@ -2539,8 +2577,6 @@ w_GRAPHIC2_mac:
 	or.w	d2,d0
 	move.l	d0,offset_ms_vdp_vram_addr(a5)
 
-	movem.l	(sp)+,d1-d3/a0-a5
-	unlk	a6
 	rts
 
 * スプライトアトリビュートテーブルへの書き込み
@@ -2719,14 +2755,13 @@ w_GRAPHIC3_mac:
 	bra	w_GRAPHIC2_mac
 
 
+*
+*	SCREEN 5 の VRAM 書き込み
+*
+*	引数はレジスタで渡す。a5 ＝ ms_vdp_t へのポインタ、d1.b ＝ 書き込む値。
+*	write_vdp_0 からのみ呼ばれるため、d0-d3 / a0-a2 / a5 を壊してよい。
+*
 w_GRAPHIC4_mac:
-	link	a6,#-4
-	movem.l	d1-d3/a0-a5,-(sp)
-
-	movea.l	ms_vdp_shared,a5		* ms_vdp_t へのポインタを取得
-
-	move.l	8(a6),d1			* d1 : 引数(書き込む値)を取得
-
 	movea.l	offset_ms_vdp_vram(a5),a0
 	move.l	offset_ms_vdp_vram_addr(a5),d0	* D0 ・・書き込むアドレス
 	move.b	(a0,d0.l),d2
@@ -2737,7 +2772,7 @@ w_GRAPHIC4_mac:
 	lea	4(a0),a0			* GRAMアドレスインクリメント
 	bra	8f
 	.endif
-@@:	move.b	d2,-4(a6)		* 以前の値を保存
+@@:	move.b	d2,d3			* 以前の値を保存
 
 ; GRAM書き換え
 	move.b	d1,(a0,d0.l)			* VRAM へ書き込み
@@ -2750,7 +2785,7 @@ w_GRAPHIC4_mac:
 	move.w	d1,1024*256+2(a0)		* 円筒スクロール対応
 
 @@:	lea	4(a0),a0			* GRAMアドレスインクリメント
-	move.l	a0,-(sp)
+	movea.l	a0,a2				* GRAM ポインタを退避
 
 ; sprattrtbl_baddrと一致していたらスプライトアトリビュートテーブルへの書き込み
 	andi.w	#%11111111_10000000,d0		* 下位7ビットをクリア
@@ -2759,7 +2794,7 @@ w_GRAPHIC4_mac:
 	cmp.l	d2,d0
 	bne	@f
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_attr			* スプライトアトリビュートテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -2771,7 +2806,7 @@ w_GRAPHIC4_mac:
 	cmp.l	d2,d0
 	bne	@f
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_color			* スプライトカラーテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -2783,13 +2818,13 @@ w_GRAPHIC4_mac:
 	cmp.l	d2,d0
 	bne	@f
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_p_gene			* スプライトパターンジェネレータテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
 
 @@:	* VRAM書き込みアドレスをインクリメント
-9:	move.l	(sp)+,a0
+9:	movea.l	a2,a0
 
 8:	move.l	offset_ms_vdp_vram_addr(a5),d1
 	addq.l	#1,d1				* インクリメント	
@@ -2805,44 +2840,37 @@ w_GRAPHIC4_mac:
 @@:	move.l	a0,offset_ms_vdp_gram_addr(a5)
 7:
 
-	movem.l	(sp)+,d1-d3/a0-a5
-	unlk	a6
 	rts
 
+*
+*	SCREEN 6 の VRAM 書き込み
+*
+*	引数はレジスタで渡す。a5 ＝ ms_vdp_t へのポインタ、d1.b ＝ 書き込む値。
+*	write_vdp_0 からのみ呼ばれるため、d0-d3 / a0-a2 / a5 を壊してよい。
+*
 w_GRAPHIC5_mac:
-	link	a6,#-4
-	movem.l	d1-d3/a0-a5,-(sp)
-
-	movea.l	ms_vdp_shared,a5		* ms_vdp_t へのポインタを取得
-	move.l	8(a6),d1			* d1 : 引数(書き込む値)を取得
-
 	movea.l	offset_ms_vdp_vram(a5),a0
 	move.l	offset_ms_vdp_vram_addr(a5),d0	* D0 ・・書き込むアドレス
-	.if DIFFDRAW=1 ;差分描画の実験
-	move.b	(a0,d0.l),d2
-	sub.b	d1,d2
-	move.b	d2,-2(a6)			* 差分フラグをセット
-	.endif
-	move.b	(a0,d0.l),-4(a6)		* 以前の値を保存
+	move.b	(a0,d0.l),d3			* 以前の値を保存
 	move.b	d1,(a0,d0.l)			* VRAM へ書き込み
 
 ; GRAM書き換え
 	movea.l	offset_ms_vdp_gram_addr(a5),a0
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	@f
 	.endif
 
 	; MSX の 1 ラインは GR の 2 行にあたる。どの行に描くかはページごとに
 	; ms_vdp_gram_line_ofs (ms_vdp.c) が決める (ノンインターレースなら両方、
 	; インターレースなら偶数ページは偶数行、奇数ページは奇数行だけ)
-	move.l	d0,d3
-	lsr.l	#8,d3
-	lsr.l	#5,d3				* d3 = VRAMアドレス >> 13
-	andi.w	#%1100,d3			* ページ番号(0-3) × 4
+	move.l	d0,d2
+	lsr.l	#8,d2
+	lsr.l	#5,d2				* d2 = VRAMアドレス >> 13
+	andi.w	#%1100,d2			* ページ番号(0-3) × 4
 	lea.l	ms_vdp_gram_line_ofs,a1
-	movea.w	0(a1,d3.w),a2
-	movea.w	2(a1,d3.w),a1
+	movea.w	0(a1,d2.w),a2
+	movea.w	2(a1,d2.w),a1
 	adda.l	a0,a2				* a2 = 1 つ目の書き込み先
 	adda.l	a0,a1				* a1 = 2 つ目の書き込み先
 
@@ -2870,7 +2898,7 @@ w_GRAPHIC5_mac:
 	move.w	d2,6(a1)
 
 @@:	lea	8(a0),a0			* GRAMアドレスインクリメント
-	move.l	a0,-(sp)
+	movea.l	a0,a2				* GRAM ポインタを退避
 
 ; sprattrtbl_baddrと一致していたらスプライトアトリビュートテーブルへの書き込み
 	andi.w	#%11111111_10000000,d0		* 下位7ビットをクリア
@@ -2880,11 +2908,11 @@ w_GRAPHIC5_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_attr			* スプライトアトリビュートテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -2897,11 +2925,11 @@ w_GRAPHIC5_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_color			* スプライトカラーテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -2914,17 +2942,17 @@ w_GRAPHIC5_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_p_gene			* スプライトパターンジェネレータテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
 
 @@:	* VRAM書き込みアドレスをインクリメント
-9:	move.l	(sp)+,a0
+9:	movea.l	a2,a0
 
 	move.l	offset_ms_vdp_vram_addr(a5),d1
 	addq.l	#1,d1				* インクリメント	
@@ -2940,45 +2968,37 @@ w_GRAPHIC5_mac:
 @@:	move.l	a0,offset_ms_vdp_gram_addr(a5)
 7:
 
-	movem.l	(sp)+,d1-d3/a0-a5
-	unlk	a6
 	rts
 
+*
+*	SCREEN 7 の VRAM 書き込み
+*
+*	引数はレジスタで渡す。a5 ＝ ms_vdp_t へのポインタ、d1.b ＝ 書き込む値。
+*	write_vdp_0 からのみ呼ばれるため、d0-d3 / a0-a2 / a5 を壊してよい。
+*
 w_GRAPHIC6_mac:
-	link	a6,#-4
-	movem.l	d1-d3/a0-a5,-(sp)
-
-	movea.l	ms_vdp_shared,a5		* ms_vdp_t へのポインタを取得
-
-	move.l	8(a6),d1			* d1 : 引数(書き込む値)を取得
-
 	movea.l	offset_ms_vdp_vram(a5),a0
 	move.l	offset_ms_vdp_vram_addr(a5),d0	* D0 ・・書き込むアドレス
-	.if DIFFDRAW=1 ;差分描画の実験
-	move.b	(a0,d0.l),d2
-	sub.b	d1,d2
-	move.b	d2,-2(a6)			* 差分フラグをセット
-	.endif
-	move.b	(a0,d0.l),-4(a6)		* 以前の値を保存
+	move.b	(a0,d0.l),d3			* 以前の値を保存
 	move.b	d1,(a0,d0.l)			* VRAM へ書き込み
 
 ; GRAM書き換え
 	movea.l	offset_ms_vdp_gram_addr(a5),a0
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	@f
 	.endif
 
 	; MSX の 1 ラインは GR の 2 行にあたる。どの行に描くかはページごとに
 	; ms_vdp_gram_line_ofs (ms_vdp.c) が決める (w_GRAPHIC5_mac と同じ)
-	move.l	d0,d3
-	swap	d3
-	andi.w	#%0001,d3			* ページ番号(0-1)
-	add.w	d3,d3
-	add.w	d3,d3				* × 4
+	move.l	d0,d2
+	swap	d2
+	andi.w	#%0001,d2			* ページ番号(0-1)
+	add.w	d2,d2
+	add.w	d2,d2				* × 4
 	lea.l	ms_vdp_gram_line_ofs,a1
-	movea.w	0(a1,d3.w),a2
-	movea.w	2(a1,d3.w),a1
+	movea.w	0(a1,d2.w),a2
+	movea.w	2(a1,d2.w),a1
 	adda.l	a0,a2				* a2 = 1 つ目の書き込み先
 	adda.l	a0,a1				* a1 = 2 つ目の書き込み先
 
@@ -2990,7 +3010,7 @@ w_GRAPHIC6_mac:
 	move.w	d1,2(a1)
 
 @@:	lea	4(a0),a0			* GRAMアドレスインクリメント
-	move.l	a0,-(sp)
+	movea.l	a0,a2				* GRAM ポインタを退避
 
 ; sprattrtbl_baddrと一致していたらスプライトアトリビュートテーブルへの書き込み
 	andi.w	#%11111111_10000000,d0		* 下位7ビットをクリア
@@ -3000,11 +3020,11 @@ w_GRAPHIC6_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_attr			* スプライトアトリビュートテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -3017,11 +3037,11 @@ w_GRAPHIC6_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_color			* スプライトカラーテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -3034,17 +3054,17 @@ w_GRAPHIC6_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_p_gene			* スプライトパターンジェネレータテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
 
 @@:	* VRAM書き込みアドレスをインクリメント
-9:	move.l	(sp)+,a0
+9:	movea.l	a2,a0
 
 	move.l	offset_ms_vdp_vram_addr(a5),d1
 	addq.l	#1,d1				* インクリメント	
@@ -3060,39 +3080,31 @@ w_GRAPHIC6_mac:
 @@:	move.l	a0,offset_ms_vdp_gram_addr(a5)
 7:
 
-	movem.l	(sp)+,d1-d3/a0-a5
-	unlk	a6
 	rts
 	
+*
+*	SCREEN 8 の VRAM 書き込み
+*
+*	引数はレジスタで渡す。a5 ＝ ms_vdp_t へのポインタ、d1.b ＝ 書き込む値。
+*	write_vdp_0 からのみ呼ばれるため、d0-d3 / a0-a2 / a5 を壊してよい。
+*
 w_GRAPHIC7_mac:
-	link	a6,#-4
-	movem.l	d1-d3/a0-a5,-(sp)
-
-	movea.l	ms_vdp_shared,a5		* ms_vdp_t へのポインタを取得
-
-	move.l	8(a6),d1			* d1 : 引数(書き込む値)を取得
-
 	movea.l	offset_ms_vdp_vram(a5),a0
 	move.l	offset_ms_vdp_vram_addr(a5),d0	* D0 ・・書き込むアドレス
-	.if DIFFDRAW=1 ;差分描画の実験
-	move.b	(a0,d0.l),d2
-	sub.b	d1,d2
-	move.b	d2,-2(a6)			* 差分フラグをセット
-	.endif
-	move.b	(a0,d0.l),-4(a6)		* 以前の値を保存
+	move.b	(a0,d0.l),d3			* 以前の値を保存
 	move.b	d1,(a0,d0.l)			* VRAM へ書き込み
 
 ; GRAM書き換え
 	movea.l	offset_ms_vdp_gram_addr(a5),a0
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	@f
 	.endif
 	move.w	d1,0(a0)
 	move.w	d1,1024*256(a0)			* 円筒スクロール対応
 
 @@:	lea	2(a0),a0			* GRAMアドレスインクリメント
-	move.l	a0,-(sp)
+	movea.l	a0,a2				* GRAM ポインタを退避
 
 ; sprattrtbl_baddrと一致していたらスプライトアトリビュートテーブルへの書き込み
 	andi.w	#%11111111_10000000,d0		* 下位7ビットをクリア
@@ -3102,11 +3114,11 @@ w_GRAPHIC7_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_attr			* スプライトアトリビュートテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -3119,11 +3131,11 @@ w_GRAPHIC7_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_color			* スプライトカラーテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
@@ -3136,17 +3148,17 @@ w_GRAPHIC7_mac:
 	bne	@f
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	#0,-2(a6)			* 差分フラグをチェック
+	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
 	beq	9f
 	.endif
 
-	move.b	-4(a6),d0			* 以前の値を取得
+	move.b	d3,d0				* 以前の値を取得
 	bsr	w_SP_p_gene			* スプライトパターンジェネレータテーブルへの書き込み
 
 	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
 
 @@:	* VRAM書き込みアドレスをインクリメント
-9:	move.l	(sp)+,a0
+9:	movea.l	a2,a0
 
 	move.l	offset_ms_vdp_vram_addr(a5),d1
 	addq.l	#1,d1				* インクリメント	
@@ -3162,8 +3174,6 @@ w_GRAPHIC7_mac:
 @@:	move.l	a0,offset_ms_vdp_gram_addr(a5)
 7:
 
-	movem.l	(sp)+,d1-d3/a0-a5
-	unlk	a6
 	rts
 	
 
