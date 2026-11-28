@@ -143,7 +143,7 @@ void ms_disk_media_sectorbase_read_track(ms_disk_media_t* media, uint32_t track_
     uint32_t sector_id = (track_no * instance->heads + side) * instance->sectors_per_track + 1;
     ms_sector_t sector;
     uint16_t CRC;
-    int i, j;
+    int i;
     // printf("Reading track %d side %d\n", track_no, side);
     for (i = 0; i < instance->sectors_per_track; i++, sector_id++) {
         _write_data_to_track(12, 0x00, track, &offset);     // sync
@@ -166,10 +166,8 @@ void ms_disk_media_sectorbase_read_track(ms_disk_media_t* media, uint32_t track_
 
         // printf(" Reading sector %d (sector_id=%d)\n", i + 1, sector_id);
         instance->read_sector(media, sector_id, &sector);
-        memcpy(raw_track->data + offset, &sector, 512);
-        for (j = 0; j < 512; j++) {
-            _write_data_to_track(1, sector[j], track, &offset);
-        }
+        memcpy(track + offset, &sector, 512);
+        offset += 512;
 
         CRC = ms_disk_calc_CRC16(track + offset - (512 + 4), (512 + 4));
         _write_data_to_track(1, CRC >> 8, track, &offset);    // CRC(H)
