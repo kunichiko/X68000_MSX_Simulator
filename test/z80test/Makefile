@@ -27,7 +27,8 @@ ASFLAGS = -d -i src -i src/include -w0
 # (macOS の iconv は CP932 変換が不安定なため Python の cp932 コーデックを使用)
 UTF8TOCP932 = python3 -c 'import sys;sys.stdout.buffer.write(open(sys.argv[1],encoding="utf-8").read().encode("cp932"))'
 ASMSRC_DIR = $(BUILD_DIR)/asmsrc
-ASM_SOURCES = $(shell cd $(REPO_DIR) && find src test/z80test -type f \( -name '*.has' -o -name '*.mac' -o -name '*.MAC' -o -name '*.equ' \))
+# テスト自身の出力先 (build/ の下の CP932 変換済みのシャドウツリー) を拾わないよう除外する
+ASM_SOURCES = $(shell cd $(REPO_DIR) && find src test/z80test -path test/z80test/build -prune -o -type f \( -name '*.has' -o -name '*.mac' -o -name '*.MAC' -o -name '*.equ' \) -print)
 ASM_DEPS = $(addprefix $(REPO_DIR)/,$(ASM_SOURCES))
 ASM_STAMP = $(ASMSRC_DIR)/.stamp
 
