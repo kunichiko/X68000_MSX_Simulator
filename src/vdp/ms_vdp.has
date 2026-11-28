@@ -29,6 +29,7 @@
 	.xref	ms_vdp_update_visibility
 	.xref	ms_vdp_slice_exec
 	.xref	ms_vdp_vsync_draw
+	.xref	ms_vdp_sprite_sync_pcg_shadow
 
 	;.xdef	ms_vdp
 	; functions
@@ -733,6 +734,12 @@ enable_backdrop:
 	move.w	#32-1,d0
 @@:	move.l	d1,(a0)+
 	dbra	d0,@b
+	movem.l	d0-d1/a0-a1,-(sp)	* PCG を直接書き換えたので、スプライト側の記録を合わせる
+	pea.l	32				* count (ロングワード数)
+	clr.l	-(sp)				* index
+	jsr	ms_vdp_sprite_sync_pcg_shadow
+	lea.l	8(sp),sp
+	movem.l	(sp)+,d0-d1/a0-a1
 
 	lea.l	$EBC000,a0			* ＢＧの定義
 	move.w	#%00000001_00000000,d1
@@ -1582,6 +1589,12 @@ set_MULTICOLOR_mac:
 @@:	move.l	d1,(a0)+
 	clr.l	(a0)+
 	dbra	d0,@b
+	movem.l	d0-d1/a0-a1,-(sp)	* PCG を直接書き換えたので、スプライト側の記録を合わせる
+	pea.l	32				* count (ロングワード数)
+	clr.l	-(sp)				* index
+	jsr	ms_vdp_sprite_sync_pcg_shadow
+	lea.l	8(sp),sp
+	movem.l	(sp)+,d0-d1/a0-a1
 
 	move.w	#1,offset_ms_vdp_gr_active(a5)
 	bsr	ms_vdp_update_visibility_mac

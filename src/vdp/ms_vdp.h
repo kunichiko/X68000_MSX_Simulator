@@ -337,4 +337,9 @@ void ms_vdp_update_sprite_area(ms_vdp_t* vdp);
 void ms_vdp_sprite_vsync_draw(ms_vdp_t* vdp);
 
 void ms_vdp_force_512dot_mode();
+
+/*
+ * PCG を直接書き換えたあとで呼び、スプライト側の書き込み省略用の記録を実際の内容に合わせる
+ */
+void ms_vdp_sprite_sync_pcg_shadow(int index, int count);
 #endif
