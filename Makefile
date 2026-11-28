@@ -212,14 +212,30 @@ OBJS_DEBUG = $(BUILD_DIR)/msboot_mac.o \
 		$(BUILD_DIR)/ms_disk_9scdrv_d.o \
 		$(BUILD_DIR)/ms_disk_9scdrv_mac_d.o
 
-all: update_version copy_to_target_all 
+all: check-cpu update_version copy_to_target_all
+
+# CPU コア以外の .has が 68000 で動くこと (68020 以降の CPU 指定が紛れ込んでいないこと) を検査する。
+# 従来のコア (classic) は 68030 専用なので対象外にする。
+# grep -a は必須。付けないと CP932 の文字を含むファイルがバイナリ扱いされ検出できない。
+CHECK_CPU_EXCLUDE = $(SRC_DIR)/ms_R800_30.has $(SRC_DIR)/ms_R800_flag.has
+check-cpu:
+	@ng=0; \
+	for f in `find $(SRC_DIR) -name '*.has' -not -path '*/experiment/*'`; do \
+	    case " $(CHECK_CPU_EXCLUDE) " in *" $$f "*) continue ;; esac ; \
+	    grep -ail '\.cpu[[:space:]]*68000' $$f > /dev/null \
+	      || { echo "$$f : .cpu 68000 の指定がありません" ; ng=1 ; } ; \
+	    grep -ail -e '\.cpu[[:space:]]*680[1-9]0' -e '^[[:space:]]*\.680[1-9]0' $$f > /dev/null \
+	      && { echo "$$f : 68020以降のCPU指定が残っています" ; ng=1 ; } ; \
+	done ; \
+	[ $$ng -eq 0 ] || exit 1
+	@echo "CPU指定OK"
 
 update_version:
 	@./update_version.sh
 
 debug: copy_to_target_debug
 
-.PHONY: test
+.PHONY: test check-cpu
 # roms/ を相対パスで開くため superzazu-z80 ディレクトリで実行する
 test: test/z80test/exe/ms_z80_tests.x
 	cd test/z80test/superzazu-z80 ; run68 ../exe/ms_z80_tests.x

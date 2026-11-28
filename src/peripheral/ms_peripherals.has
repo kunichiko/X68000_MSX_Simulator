@@ -1,3 +1,4 @@
+	.cpu 68000
 *
 *	Ｍｓｘ Ｓｉｍｕｌａｔｅｒ
 *
@@ -39,7 +40,6 @@
 	.xdef	_ms_peripherals_led_caps
 	.xdef	_ms_peripherals_led_kana
 
-	.68000
 
 USART_data	equ	$e8802f		* USART データポート
 
@@ -66,6 +66,7 @@ r_port_A9:
 	rts
 
 	.data
+	.even
 
 _KEYSNS_tbl:
 	.dc.b	$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff
@@ -153,6 +154,7 @@ w_port_AB:
 
 
 	.data
+	.even
 
 *	Ｉ／Ｏポートの値保存場所
 p_AA:	.dc.b	0

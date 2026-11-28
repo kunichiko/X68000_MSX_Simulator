@@ -1,3 +1,4 @@
+	.cpu 68000
 *
 *	Ｍｓｘ Ｓｉｍｕｌａｔｅｒ
 *		[[ ｓｕｂ Ｒｏｕｔｉｎｅ ]]
@@ -253,6 +254,7 @@ ms_iocs_ledctrl:
 	rts
 
 	.data
+	.even
 
 framerate_control:
 	.dc.l	$ffffffff	* $ffffffff: auto, $0: none, other: count
