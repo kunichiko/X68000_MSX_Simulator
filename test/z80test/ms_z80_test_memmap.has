@@ -13,7 +13,16 @@
 
 	.xdef	ms_mainmem_ptr
 
+	.ifdef	CPU_CORE_MIYU
+*	新しい CPU コア (miyu) は、ページのポインタ配列を自分の中に持つ
+*	(基準番地からの負のオフセットで参照するため)。ここでは初期化だけ行う
+	.xref	ms_cpu_mem_ptr_array
+	.xref	ms_cpu_mem_rptr_array,ms_cpu_mem_wptr_array
+	.xdef	io_relay_in,io_relay_out
+	.xref	input_default,output_default
+	.else
 	.xdef	ms_cpu_mem_ptr_array
+	.endif
 
 	; 暫定
 	.xdef	HEX
@@ -36,6 +45,30 @@
 ;	メモリマッピングの初期化
 ;
 ms_memmap_init:
+	.ifdef	CPU_CORE_MIYU
+*	コアの中にあるページのポインタ配列を設定する。
+*	直接アクセス用の配列 (rptr/wptr) には、16 ビットのアドレスをそのまま
+*	添字にできるよう、符号付きで見たページ先頭を引いた位置を入れる
+*	(本体の ms_memmap.c の _update_page_pointer と同じ)
+	movem.l	d0-d2/a0-a3,-(sp)
+	lea	ms_page_table,a0
+	lea	ms_cpu_mem_ptr_array,a1
+	lea	ms_cpu_mem_rptr_array,a2
+	lea	ms_cpu_mem_wptr_array,a3
+	moveq.l	#0,d1			* ページ先頭 (符号付き)
+	moveq.l	#8-1,d2
+@@:	move.l	(a0)+,d0
+	move.l	d0,(a1)+
+	sub.l	d1,d0
+	move.l	d0,(a2)+
+	move.l	d0,(a3)+
+	addi.l	#$2000,d1
+	cmpi.l	#$8000,d1
+	bne	1f
+	move.l	#-$8000,d1
+1:	dbra	d2,@b
+	movem.l	(sp)+,d0-d2/a0-a3
+	.endif
 	rts
 
 ms_memmap_deinit:
@@ -65,7 +98,11 @@ ms_mainmem_page6:
 ms_mainmem_page7:
 	.ds.b	8192
 
+	.ifdef	CPU_CORE_MIYU
+ms_page_table:
+	.else
 ms_cpu_mem_ptr_array:
+	.endif
 	.dc.l	ms_mainmem_page0
 	.dc.l	ms_mainmem_page1
 	.dc.l	ms_mainmem_page2
@@ -101,6 +138,28 @@ ms_vdp_slice_exec:
 ; Z80 が割り込みから戻った時の画面更新の通知のスタブ (VDP を持たないので何もしない)
 ms_vdp_draw_on_int_return:
 	rts
+
+	.ifdef	CPU_CORE_MIYU
+;
+;	I/O ハンドラへの中継
+;
+;	新しい CPU コアは I/O ハンドラを d0＝ポート番号、d1＝書き込む値の
+;	レジスタ渡しで呼ぶ。テストの I/O 処理 (ms_z80_test_iomap.c) は C の関数で
+;	スタック渡しなので、ここで積み替える。
+;
+io_relay_in:
+	move.l	d0,-(sp)
+	jsr	input_default
+	addq.l	#4,sp
+	rts
+
+io_relay_out:
+	move.l	d1,-(sp)
+	move.l	d0,-(sp)
+	jsr	output_default
+	addq.l	#8,sp
+	rts
+	.endif
 
 
 
