@@ -44,6 +44,12 @@ void ms_exit_failure(void);
 uint8_t load_user_param();
 int ms_system_file_open(const char* filename, int flag);
 
+#ifdef DEBUG
+// 例外ベクタの捕捉 (ms_trap.has)
+void ms_install_traps(void);
+void ms_remove_traps(void);
+#endif
+
 // 現在の設定ログレベル
 // デバッグテキスト画面が出ている時だけこのログレベルになる
 static int _debug_log_level = MS_LOG_INFO;
@@ -244,6 +250,7 @@ char* separate_diskif(char* path, int* diskif) {
 */
 int main(int argc, char* argv[]) {
 #ifdef DEBUG
+    ms_install_traps();
     debug_log_level = MS_LOG_DEBUG;
 #else
     debug_log_level = MS_LOG_INFO;
@@ -793,6 +800,10 @@ int main(int argc, char* argv[]) {
 }
 
 void _ms_exit(int status) {
+#ifdef DEBUG
+    ms_remove_traps();
+#endif
+
     _iocs_crtmod(0x10);
 
     if (disk_container != NULL) {
@@ -829,6 +840,9 @@ void _ms_exit(int status) {
 
 void ms_exit_failure() {
     // エラー終了
+#ifdef DEBUG
+    ms_remove_traps();
+#endif
     printf("Press any key to exit\n");
     getchar();
     _exit(EXIT_FAILURE);

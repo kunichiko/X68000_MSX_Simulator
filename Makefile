@@ -134,6 +134,7 @@ OBJS_DEBUG = $(BUILD_DIR)/msboot_mac.o \
 		$(BUILD_DIR)/ms_iomap_mac_d.o \
 		$(BUILD_DIR)/ms_sysvalue_mac_d.o \
 		$(BUILD_DIR)/ms_sub_mac_d.o \
+		$(BUILD_DIR)/ms_trap_mac_d.o \
 		$(BUILD_DIR)/ms_peripherals_mac_d.o \
 		$(BUILD_DIR)/ms_rtc_d.o \
 		$(BUILD_DIR)/ms_psg_d.o \
