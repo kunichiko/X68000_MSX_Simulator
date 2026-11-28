@@ -218,6 +218,127 @@ void init_palette(ms_vdp_t* vdp) {
 }
 
 /*
+        SCREEN 6 / SCREEN 7 (GRAPHIC5 / GRAPHIC6) の GRAM の使い方
+
+        MSX のページ番号 p をそのまま X68000 の GRp に対応させる
+        (SCREEN 6 は GR0～GR3、SCREEN 7 は GR0～GR1)。
+        MSX の 1 ラインは、512x512 の GR の 2 行 (2y 行目と 2y+1 行目) にあたる。
+
+        ・ノンインターレース時
+            偶数行・奇数行の両方に描く (縦 2 倍で表示する)。
+        ・インターレース時 (R#9 の IL と EO が 1)
+            偶数ページは偶数行だけ、奇数ページは奇数行だけに描き、描かない側の行は
+            透明色 (0) にしておく。偶数ページの GR を手前、奇数ページの GR を奥にして
+            両方を表示すると、偶数行に偶数ページ、奇数行に奇数ページが見えて、
+            縦 424 ラインになる。描かない側を透明にしておくのは、手前のページの
+            色 0 のドットから奥のページが透けて見えないようにするため。
+
+        切り替えはまれなので、インターレースに入る時に描かない側の行を消し、
+        ノンインターレースに戻る時にその行を VRAM から描き直す。
+ */
+
+// ページごとの GRAM の書き込み先。2y 行目を基準にしたバイトオフセットを 2 つずつ持つ。
+// 2 つが同じなら 1 行だけに描くことになる。ms_vdp.has の書き込み処理からも参照する。
+int16_t ms_vdp_gram_line_ofs[4 * 2] = {0, 1024, 0, 1024, 0, 1024, 0, 1024};
+
+// GRAM がインターレース用の配置になっているなら 1
+static int gram_interlace_layout = 0;
+
+static int is_gram_doubled_mode(ms_vdp_t* vdp) {
+    return (vdp->ms_vdp_current_mode == &ms_vdp_GRAPHIC5) || (vdp->ms_vdp_current_mode == &ms_vdp_GRAPHIC6);
+}
+
+static int is_interlace_mode(ms_vdp_t* vdp) {
+    return (vdp->r09 & 0x0c) == 0x0c ? 1 : 0;
+}
+
+static void set_gram_line_ofs(int interlace) {
+    int p;
+    for (p = 0; p < 4; p++) {
+        if (!interlace) {
+            ms_vdp_gram_line_ofs[p * 2 + 0] = 0;
+            ms_vdp_gram_line_ofs[p * 2 + 1] = 1024;
+        } else if ((p & 1) == 0) {
+            ms_vdp_gram_line_ofs[p * 2 + 0] = 0;  // 偶数ページは偶数行だけ
+            ms_vdp_gram_line_ofs[p * 2 + 1] = 0;
+        } else {
+            ms_vdp_gram_line_ofs[p * 2 + 0] = 1024;  // 奇数ページは奇数行だけ
+            ms_vdp_gram_line_ofs[p * 2 + 1] = 1024;
+        }
+    }
+}
+
+/*
+        GRAM が空の状態 (画面モードの切り替え直後) で、配置の状態を現在の R#9 に合わせる。
+        GRAM は空なので、消したり描き直したりはしない。
+ */
+static void reset_gram_layout(ms_vdp_t* vdp) {
+    gram_interlace_layout = is_gram_doubled_mode(vdp) ? is_interlace_mode(vdp) : 0;
+    set_gram_line_ofs(gram_interlace_layout);
+}
+
+/*
+        ページ p の、MSX のライン y を GRAM の row 行目 (0～511) に VRAM から描き直す
+ */
+static void redraw_gram_row(ms_vdp_t* vdp, int p, int y, int row) {
+    uint16_t* gram = X68_GRAM + (p * 512 * 512) + (row * 512);
+    int i;
+    if (vdp->ms_vdp_current_mode == &ms_vdp_GRAPHIC5) {
+        // 1 バイト 4 ドット (2bit/ドット)、1 ライン 128 バイト、1 ページ 32KB
+        uint8_t* vram = vdp->vram + (p * 0x8000) + (y * 128);
+        for (i = 0; i < 128; i++) {
+            uint8_t d = vram[i];
+            gram[0] = (d >> 6) & 3;
+            gram[1] = (d >> 4) & 3;
+            gram[2] = (d >> 2) & 3;
+            gram[3] = d & 3;
+            gram += 4;
+        }
+    } else {
+        // 1 バイト 2 ドット (4bit/ドット)、1 ライン 256 バイト、1 ページ 64KB
+        uint8_t* vram = vdp->vram + (p * 0x10000) + (y * 256);
+        for (i = 0; i < 256; i++) {
+            uint8_t d = vram[i];
+            gram[0] = d >> 4;
+            gram[1] = d & 0x0f;
+            gram += 2;
+        }
+    }
+}
+
+/*
+        R#9 の IL/EO の変化に合わせて GRAM の配置を切り替える
+ */
+static void update_gram_layout(ms_vdp_t* vdp) {
+    if (!is_gram_doubled_mode(vdp)) {
+        return;
+    }
+    int interlace = is_interlace_mode(vdp);
+    if (interlace == gram_interlace_layout) {
+        return;
+    }
+    int pages = (vdp->ms_vdp_current_mode == &ms_vdp_GRAPHIC5) ? 4 : 2;
+    int p, y, i;
+    for (p = 0; p < pages; p++) {
+        // インターレース時に描かない側の行 (偶数ページは奇数行、奇数ページは偶数行)
+        int parity = (p & 1) ? 0 : 1;
+        for (y = 0; y < 256; y++) {
+            int row = y * 2 + parity;
+            if (interlace) {
+                uint16_t* gram = X68_GRAM + (p * 512 * 512) + (row * 512);
+                for (i = 0; i < 512; i++) {
+                    gram[i] = 0;  // 透明色で消す
+                }
+            } else {
+                redraw_gram_row(vdp, p, y, row);
+            }
+        }
+    }
+    gram_interlace_layout = interlace;
+    set_gram_line_ofs(interlace);
+}
+
+/*
         VDPの画面モードをセットする
  */
 void ms_vdp_set_mode(ms_vdp_t* vdp, int mode) {
@@ -226,6 +347,8 @@ void ms_vdp_set_mode(ms_vdp_t* vdp, int mode) {
         MS_LOG(MS_LOG_INFO, "Unknown VDP mode: %d\n", mode);
         vdp->ms_vdp_current_mode = &ms_vdp_DEFAULT;
     }
+    // GRAM はこのあとクリアするので、配置の状態だけを合わせる
+    reset_gram_layout(vdp);
     vdp->ms_vdp_current_mode->update_resolution(vdp);
     // GRAMクリア
     uint32_t words = 0;
@@ -398,6 +521,9 @@ void ms_vdp_update_visibility(ms_vdp_t* vdp) {
     int is_blank = (vdp->r01 & 0x40) ? 0 : 1;
     int is_interlace = (vdp->r09 & 0x0c) == 0x0c ? 1 : 0;
 
+    // SCREEN 6/7 では、インターレースの切り替えに合わせて GRAM の配置を変える
+    update_gram_layout(vdp);
+
     // ビデオコントロールレジスタ(VCR R#02)の設定
     //  b14 AH グラフィックとテキストパレット#0を半透明合成
     //  b10 領域指定をグラフィックのbit0で行う
@@ -433,15 +559,13 @@ void ms_vdp_update_visibility(ms_vdp_t* vdp) {
         CRTR_SCR_p[3 * 2 + 1] = scrY;  // GR3のYスクロール
     } else {
         // 512ドットモードの時
-        uint16_t scrYe = (r23 * 2 - 0) & 0x1ff;
-        uint16_t scrYo = is_interlace ?  //
-                             (r23 * 2 - 1) & 0x1ff
-                                      :  // インターレース時は奇数ページの時は1ドット下に表示
-                             (r23 * 2 - 0) & 0x1ff;
-        CRTR_SCR_p[0 * 2 + 1] = scrYe;  // GR0のYスクロール
-        CRTR_SCR_p[1 * 2 + 1] = scrYo;  // GR1のYスクロール
-                                        // CRTR_SCR_p[2*2+1] = scrYe;		// GR2のYスクロール (3ページ目は存在しないが)
-        // CRTR_SCR_p[3*2+1] = scrYo;		// GR3のYスクロール (4ページ目は存在しないが)
+        // MSX の 1 ラインは GR の 2 行にあたる。インターレース時も奇数ページは奇数行に
+        // 描いてあるので、ずらす必要はない
+        uint16_t scrY = (r23 * 2) & 0x1ff;
+        CRTR_SCR_p[0 * 2 + 1] = scrY;  // GR0のYスクロール
+        CRTR_SCR_p[1 * 2 + 1] = scrY;  // GR1のYスクロール
+        CRTR_SCR_p[2 * 2 + 1] = scrY;  // GR2のYスクロール (SCREEN 6 のページ2)
+        CRTR_SCR_p[3 * 2 + 1] = scrY;  // GR3のYスクロール (SCREEN 6 のページ3)
     }
 }
 
