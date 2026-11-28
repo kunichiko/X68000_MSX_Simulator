@@ -43,7 +43,11 @@ LDFLAGS = -lm -lbas -liocs -ldos -Wl,-e,msboot_start
 #LD = m68k-xelf-ld.x
 #LD_OPTS = -L $(HOME)/work/XEiJ/HFS/XGCC/LIB/
 
-ASFLAGS = -i $(SRC_DIR) -i $(ASMINC_DIR) -i $(VDP_DIR) -i $(MEMMAP_DIR) -i ${DISK_DIR} -i ${PERIPHERAL_DIR} -w0
+# 検証用の条件アセンブル指定を外から渡すための枠
+# 例: make ASEXTRA='-s CHECKVKIND'
+ASEXTRA ?=
+
+ASFLAGS = -i $(SRC_DIR) -i $(ASMINC_DIR) -i $(VDP_DIR) -i $(MEMMAP_DIR) -i ${DISK_DIR} -i ${PERIPHERAL_DIR} -w0 $(ASEXTRA)
 ASFLAGS_DEBUG = -d -s DEBUG $(ASFLAGS)
 
 # ソースを探索するディレクトリ (vpath でサブフォルダごとの重複ルールを1組にまとめる)

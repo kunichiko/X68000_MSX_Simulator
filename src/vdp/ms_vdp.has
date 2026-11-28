@@ -657,6 +657,11 @@ raster_debug:
 
 	.data
 
+	.even
+vram_kind:			* 128 バイトごとの書き込み先の種別。0 はどのテーブルでもない
+	.ds.b	1024
+	.even
+
 emu_counter_latch2:
 	.dc.l	0
 
@@ -1225,6 +1230,7 @@ update_pnametbl_baddr:
 	movea.l	offset_ms_vdp_update_pnametbl_baddr(a0),a0
 	jsr	(a0)
 	lea.l	8(sp),sp
+	bsr	vram_kind_build		* テーブルの番地が変わったので書き込み先の表を作り直す
 	rts
 
 
@@ -1252,6 +1258,7 @@ update_colortbl_baddr:
 	movea.l	offset_ms_vdp_update_colortbl_baddr(a0),a0
 	jsr	(a0)
 	lea.l	8(sp),sp
+	bsr	vram_kind_build		* テーブルの番地が変わったので書き込み先の表を作り直す
 	rts
 	
 *
@@ -1266,6 +1273,7 @@ w_R4:	move.b	d1,offset_ms_vdp_r04_(a5)
 	movea.l	offset_ms_vdp_update_pgentbl_baddr(a0),a0
 	jsr	(a0)
 	lea.l	8(sp),sp
+	bsr	vram_kind_build		* テーブルの番地が変わったので書き込み先の表を作り直す
 	rts
 
 *
@@ -1289,6 +1297,7 @@ update_spriteattrtbl_baddr:
 	movea.l	offset_ms_vdp_update_sprattrtbl_baddr(a0),a0
 	jsr	(a0)
 	lea.l	8(sp),sp
+	bsr	vram_kind_build		* テーブルの番地が変わったので書き込み先の表を作り直す
 	rts
 *
 *	スプライトパターンジェネレータテーブルの設定
@@ -1303,6 +1312,7 @@ w_R6:	move.b	d1,offset_ms_vdp_r06_(a5)
 	movea.l	offset_ms_vdp_update_sprpgentbl_baddr(a0),a0
 	jsr	(a0)
 	lea.l	8(sp),sp
+	bsr	vram_kind_build		* テーブルの番地が変わったので書き込み先の表を作り直す
 	rts
 
 *
@@ -1648,6 +1658,7 @@ set_GRAPHIC1_mac:
 
 set_GRAPHIC2_mac:
 	movea.l	ms_vdp_shared,a5		* ms_vdp_t へのポインタを取得
+	bsr	vram_kind_build			* 書き込み先の表を作り直す
 
 	move.w	CRTR_20,d0			* CRT レジスタの設定
 	andi.w	#%11111000_11111111,d0		* 16色モードに
@@ -2475,6 +2486,123 @@ w_p_name_GR1:
 
 
 *
+*	VRAM の番地から書き込み先のテーブル種別を一度に引く表を作る。
+*	128 バイトごとに 1 バイト。0 は「どのテーブルでもない」。
+*	優先順位の低いものから書くので、重なった場合は優先順位の高いものが残る。
+*	w_GRAPHIC2_mac の比較の並び順（属性→ネーム→SPパターン→パターン→カラー）と一致する。
+*	C から呼ばれる set_GRAPHIC2_mac からも呼ぶので、使うレジスタはすべて退避する。
+*
+VK_ATTR	equ	1
+VK_NAME	equ	2
+VK_SPPG	equ	3
+VK_PGEN	equ	4
+VK_COLOR	equ	5
+
+vram_kind_build:
+	movem.l	d0-d3/a0-a1/a5,-(sp)
+	movea.l	ms_vdp_shared,a5
+	lea.l	vram_kind,a0
+	move.w	#1024/4-1,d0
+	movea.l	a0,a1
+@@:	clr.l	(a1)+
+	dbra	d0,@b
+*	カラー（8KB 単位）
+	move.l	offset_ms_vdp_colortbl_baddr(a5),d0
+	moveq.l	#VK_COLOR,d1
+	move.w	#8192/128-1,d2
+	bsr	vram_kind_fill
+*	パターンジェネレータ（8KB 単位）
+	move.l	offset_ms_vdp_pgentbl_baddr(a5),d0
+	moveq.l	#VK_PGEN,d1
+	move.w	#8192/128-1,d2
+	bsr	vram_kind_fill
+*	スプライトパターンジェネレータ（2KB 単位）
+	move.l	offset_ms_vdp_sprpgentbl_baddr(a5),d0
+	moveq.l	#VK_SPPG,d1
+	move.w	#2048/128-1,d2
+	bsr	vram_kind_fill
+*	パターンネーム（1KB 単位）
+	move.l	offset_ms_vdp_pnametbl_baddr(a5),d0
+	moveq.l	#VK_NAME,d1
+	move.w	#1024/128-1,d2
+	bsr	vram_kind_fill
+*	スプライト属性（128 バイト単位）
+	move.l	offset_ms_vdp_sprattrtbl_baddr(a5),d0
+	moveq.l	#VK_ATTR,d1
+	move.w	#1-1,d2
+	bsr	vram_kind_fill
+	movem.l	(sp)+,d0-d3/a0-a1/a5
+	rts
+
+*	d0 ＝ テーブルの先頭番地／d1 ＝ 種別／d2 ＝ 埋めるブロック数-1（2 の冪-1）
+vram_kind_fill:
+	andi.l	#$0001ffff,d0
+	lsr.l	#7,d0			* 128 バイト単位のブロック番号
+*	旧来の比較は番地を領域の大きさで切り下げてから突き合わせている。
+*	個数-1 がそのまま下位ビットのマスクになるので、それで切り下げる。
+	move.w	d2,d3
+	not.w	d3
+	and.w	d3,d0
+	lea.l	vram_kind,a0
+	adda.w	d0,a0
+@@:	move.b	d1,(a0)+
+	dbra	d2,@b
+	rts
+
+	.ifdef	CHECKVKIND
+*
+*	検証用: 表引きの答え（d2）が、旧来の比較の並びと一致するか確かめる。
+*	d0 ＝ VRAM の番地。レジスタは壊さない。
+*
+vram_kind_verify:
+	movem.l	d0-d3/a0-a1,-(sp)
+	movea.l	d0,a0			* 番地を退避
+	moveq.l	#0,d3			* 期待する種別
+	andi.w	#%11111111_10000000,d0
+	move.l	offset_ms_vdp_sprattrtbl_baddr(a5),d1
+	andi.w	#%11111111_10000000,d1
+	cmp.l	d1,d0
+	bne	@f
+	moveq.l	#VK_ATTR,d3
+	bra	8f
+@@:	move.l	a0,d0
+	andi.w	#%11111100_00000000,d0
+	move.l	offset_ms_vdp_pnametbl_baddr(a5),d1
+	andi.w	#%11111100_00000000,d1
+	cmp.l	d1,d0
+	bne	@f
+	moveq.l	#VK_NAME,d3
+	bra	8f
+@@:	move.l	a0,d0
+	andi.w	#%11111000_00000000,d0
+	move.l	offset_ms_vdp_sprpgentbl_baddr(a5),d1
+	andi.w	#%11111000_00000000,d1
+	cmp.l	d1,d0
+	bne	@f
+	moveq.l	#VK_SPPG,d3
+	bra	8f
+@@:	move.l	a0,d0
+	andi.w	#%11100000_00000000,d0
+	move.l	offset_ms_vdp_pgentbl_baddr(a5),d1
+	andi.w	#%11100000_00000000,d1
+	cmp.l	d1,d0
+	bne	@f
+	moveq.l	#VK_PGEN,d3
+	bra	8f
+@@:	move.l	offset_ms_vdp_colortbl_baddr(a5),d1
+	andi.w	#%11100000_00000000,d1
+	cmp.l	d1,d0
+	bne	8f
+	moveq.l	#VK_COLOR,d3
+8:	cmp.b	11(sp),d3		* 表引きの答えと突き合わせる
+*	68000 はビッグエンディアンなので、退避した d2 の最下位バイトは 11(sp)
+	beq	9f
+	illegal
+9:	movem.l	(sp)+,d0-d3/a0-a1
+	rts
+	.endif
+
+*
 *	SCREEN 2 / SCREEN 4 の VRAM 書き込み
 *
 *	引数はレジスタで渡す。a5 ＝ ms_vdp_t へのポインタ、d1.b ＝ 書き込む値。
@@ -2486,12 +2614,17 @@ w_GRAPHIC2_mac:
 	move.b	(a0,d0.l),d3			* 以前の値を保存
 	move.b	d1,(a0,d0.l)			* VRAM へ書き込み
 
-; sprattrtbl_baddrと一致していたらスプライトアトリビュートテーブルへの書き込み
-	andi.w	#%11111111_10000000,d0		* 下位7ビットをクリア
-	move.l	offset_ms_vdp_sprattrtbl_baddr(a5),d2
-	andi.w	#%11111111_10000000,d2
-	cmp.l	d2,d0
-	bne	@f
+*	番地から書き込み先のテーブル種別を表で一度に引く (vram_kind_build を参照)
+	move.l	d0,d2
+	lsr.l	#7,d2				* 128 バイト単位のブロック番号
+	andi.w	#1023,d2
+	lea.l	vram_kind,a1
+	move.b	0(a1,d2.w),d2
+	.ifdef	CHECKVKIND
+	bsr	vram_kind_verify		* 検証用: 従来の比較と答えが一致するか
+	tst.b	d2				* bsr でフラグが変わるので引き直す
+	.endif
+	beq	9f				* どのテーブルでもない
 
 	.if DIFFDRAW=1 ;差分がある時のみ書き込み
 	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
@@ -2499,76 +2632,25 @@ w_GRAPHIC2_mac:
 	.endif
 
 	move.b	d3,d0				* 以前の値を取得
+	subq.b	#VK_ATTR,d2
+	bne	1f
 	bsr	w_SP_attr			* スプライトアトリビュートテーブルへの書き込み
-
-	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
-
-; offset_ms_vdp_pnametbl_baddr(a5)と一致していたらパターンネームテーブルへの書き込み
-@@:	andi.w	#%11111100_00000000,d0		* 下位10ビットをクリア
-	move.l	offset_ms_vdp_pnametbl_baddr(a5),d2
-	andi.w	#%11111100_00000000,d2
-	cmp.l	d2,d0
-	bne	@f
-
-	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
-	beq	9f
-	.endif
-
-	move.b	d3,d0				* 以前の値を取得
+	bra	9f
+1:	subq.b	#VK_NAME-VK_ATTR,d2
+	bne	1f
 	bsr	w_p_name_GR2			* パターンネームテーブルへの書き込み
-
-	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
-
-; sprpatgentbl_baddrと一致していたらスプライトパターンジェネレータテーブルへの書き込み
-@@:	andi.w	#%11111000_00000000,d0		* 下位11ビットをクリア
-	move.l	offset_ms_vdp_sprpgentbl_baddr(a5),d2
-	andi.w	#%11111000_00000000,d2
-	cmp.l	d2,d0
-	bne	@f
-
-	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
-	beq	9f
-	.endif
-
-	move.b	d3,d0				* 以前の値を取得
+	bra	9f
+1:	subq.b	#VK_SPPG-VK_NAME,d2
+	bne	1f
 	bsr	w_SP_p_gene			* スプライトパターンジェネレータテーブルへの書き込み
-
-	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
-
-; pgentbl_baddr と一致していたらパターンジェネレータテーブルへの書き込み
-@@:	andi.w	#%11100000_00000000,d0		* 下位13ビットをクリア
-	move.l	offset_ms_vdp_pgentbl_baddr(a5),d2
-	andi.w	#%11100000_00000000,d2
-	cmp.l	d2,d0
-	bne	@f
-
-	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
-	beq	9f
-	.endif
-
-	move.b	d3,d0				* 以前の値を取得
+	bra	9f
+1:	subq.b	#VK_PGEN-VK_SPPG,d2
+	bne	1f
 	bsr	w_p_gene_GR2			* パターンジェネレータテーブルへの書き込み
+	bra	9f
+1:	bsr	w_color_GR2			* カラーテーブルへの書き込み
 
-	bra	9f	; テーブルが重なっている場合もありうるので本当はスキップしてはいけないのだが……
-
-; colortbl_baddrと一致していたらカラーテーブルへの書き込み
-@@:	move.l	offset_ms_vdp_colortbl_baddr(a5),d2
-	andi.w	#%11100000_00000000,d2
-	cmp.l	d2,d0
-	bne	@f
-
-	.if DIFFDRAW=1 ;差分がある時のみ書き込み
-	cmp.b	d1,d3				* 以前の値と同じなら描き直さない
-	beq	9f
-	.endif
-
-	move.b	d3,d0				* 以前の値を取得
-	bsr	w_color_GR2			* カラーテーブルへの書き込み
-
-@@:	* VRAM書き込みアドレスをインクリメント
+	* VRAM書き込みアドレスをインクリメント
 9:	move.l	offset_ms_vdp_vram_addr(a5),d0
 	move.w	d0,d2
 	addq.w	#1,d2				* 上位ワードは変化しないからワードでＯＫ
