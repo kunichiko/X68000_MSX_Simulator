@@ -235,6 +235,8 @@ void init_palette(ms_vdp_t* vdp) {
 
         切り替えはまれなので、インターレースに入る時に描かない側の行を消し、
         ノンインターレースに戻る時にその行を VRAM から描き直す。
+        なお、インターレース中でも表示ページが偶数ページなら縦 2 倍の配置にする
+        (wants_interlace_layout を参照)。
  */
 
 // ページごとの GRAM の書き込み先。2y 行目を基準にしたバイトオフセットを 2 つずつ持つ。
@@ -250,6 +252,28 @@ static int is_gram_doubled_mode(ms_vdp_t* vdp) {
 
 static int is_interlace_mode(ms_vdp_t* vdp) {
     return (vdp->r09 & 0x0c) == 0x0c ? 1 : 0;
+}
+
+/*
+        GRAM をインターレース用の配置にするかどうか
+
+        IL と EO が 1 でも、R#2 が偶数ページを選んでいる時は、偶数フィールドも
+        奇数フィールドも同じ偶数ページが表示される (openMSX の VDP::getEvenOddMask()
+        は、ページを選ぶビットを R#2 から作ったマスクとの AND で効かせているため、
+        R#2 のそのビットが 0 なら両フィールドとも 0 になる)。
+        その場合はノンインターレースと同じく縦 2 倍で描く。
+ */
+static int wants_interlace_layout(ms_vdp_t* vdp) {
+    if (!is_gram_doubled_mode(vdp) || !is_interlace_mode(vdp)) {
+        return 0;
+    }
+    int page;
+    if (vdp->ms_vdp_current_mode == &ms_vdp_GRAPHIC5) {
+        page = (vdp->pnametbl_baddr >> 15) & 3;
+    } else {
+        page = (vdp->pnametbl_baddr >> 16) & 1;
+    }
+    return page & 1;
 }
 
 static void set_gram_line_ofs(int interlace) {
@@ -273,7 +297,7 @@ static void set_gram_line_ofs(int interlace) {
         GRAM は空なので、消したり描き直したりはしない。
  */
 static void reset_gram_layout(ms_vdp_t* vdp) {
-    gram_interlace_layout = is_gram_doubled_mode(vdp) ? is_interlace_mode(vdp) : 0;
+    gram_interlace_layout = wants_interlace_layout(vdp);
     set_gram_line_ofs(gram_interlace_layout);
 }
 
@@ -307,13 +331,13 @@ static void redraw_gram_row(ms_vdp_t* vdp, int p, int y, int row) {
 }
 
 /*
-        R#9 の IL/EO の変化に合わせて GRAM の配置を切り替える
+        R#9 の IL/EO や表示ページ (R#2) の変化に合わせて GRAM の配置を切り替える
  */
 static void update_gram_layout(ms_vdp_t* vdp) {
     if (!is_gram_doubled_mode(vdp)) {
         return;
     }
-    int interlace = is_interlace_mode(vdp);
+    int interlace = wants_interlace_layout(vdp);
     if (interlace == gram_interlace_layout) {
         return;
     }
