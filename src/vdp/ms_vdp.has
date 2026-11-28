@@ -66,6 +66,7 @@
 	.xdef	read_vdp_1
 	.xdef	read_vdp_2
 	.xdef	read_vdp_3
+	.xdef	ms_vdp_update_gram_addr
 	.xdef	write_vdp_0
 	.xdef	write_vdp_1
 	.xdef	write_vdp_2
@@ -886,6 +887,23 @@ read_vdp_3:
 *	d1.b ・・・ 書き込む値
 *
 ***************************************************************
+*
+*	VRAM 番地から GRAM 番地を計算し直す
+*
+*	VRAM の読み出しは vram_addr を進めるが gram_addr は動かさないため、
+*	読み出した側 (read_vram_DEFAULT) から呼んで整合を取る。画面モードを
+*	切り替えた時も、換算式が変わるので呼ぶ。書き込み側は自分で維持している。
+*	C から呼ばれるので d2-d7 / a2-a6 を保存する (s_* は d0-d2 / a5 を壊す)。
+*
+ms_vdp_update_gram_addr:
+	movem.l	d2/a2-a5,-(sp)
+	movea.l	ms_vdp_shared,a0
+	move.l	offset_ms_vdp_vram_addr(a0),d1
+	movea.l	set_gram_add_rot,a0
+	jsr	(a0)
+	movem.l	(sp)+,d2/a2-a5
+	rts
+
 write_vdp_0:				* VRAM への書き込み
 	; 画面モードごとのVRAM書き込み処理を呼び出す
 	andi.l	#$000000ff,d1
@@ -1604,6 +1622,7 @@ set_MULTICOLOR_mac:
 	bsr	ms_vdp_update_visibility_mac
 
 	move.l	#s_MULTICOLOR,set_gram_add_rot
+	bsr	ms_vdp_update_gram_addr	* 換算式が変わったので GRAM 番地を計算し直す
 
 	rts
 
@@ -1622,6 +1641,7 @@ set_GRAPHIC1_mac:
 	bsr	ms_vdp_update_visibility_mac
 
 	move.l	#s_GRAPHIC1,set_gram_add_rot
+	bsr	ms_vdp_update_gram_addr	* 換算式が変わったので GRAM 番地を計算し直す
 
 	rts
 
@@ -1639,6 +1659,7 @@ set_GRAPHIC2_mac:
 	bsr	ms_vdp_update_visibility_mac
 
 	move.l	#s_GRAPHIC2,set_gram_add_rot
+	bsr	ms_vdp_update_gram_addr	* 換算式が変わったので GRAM 番地を計算し直す
 
 	rts
 
@@ -1663,6 +1684,7 @@ set_GRAPHIC4_mac:
 	bsr	ms_vdp_update_visibility_mac
 
 	move.l	#s_GRAPHIC4,set_gram_add_rot
+	bsr	ms_vdp_update_gram_addr	* 換算式が変わったので GRAM 番地を計算し直す
 
 	rts
 
@@ -1686,6 +1708,7 @@ set_GRAPHIC5_mac:
 	bsr	ms_vdp_update_visibility_mac
 
 	move.l	#s_GRAPHIC5,set_gram_add_rot
+	bsr	ms_vdp_update_gram_addr	* 換算式が変わったので GRAM 番地を計算し直す
 
 	rts
 
@@ -1708,6 +1731,7 @@ set_GRAPHIC6_mac:
 	bsr	ms_vdp_update_visibility_mac
 
 	move.l	#s_GRAPHIC6,set_gram_add_rot
+	bsr	ms_vdp_update_gram_addr	* 換算式が変わったので GRAM 番地を計算し直す
 
 	rts
 
@@ -1732,6 +1756,7 @@ set_GRAPHIC7_mac:
 	bsr	ms_vdp_update_visibility_mac
 
 	move.l	#s_GRAPHIC7,set_gram_add_rot
+	bsr	ms_vdp_update_gram_addr	* 換算式が変わったので GRAM 番地を計算し直す
 
 	rts
 
@@ -2700,10 +2725,6 @@ w_GRAPHIC4_mac:
 
 	movea.l	ms_vdp_shared,a5		* ms_vdp_t へのポインタを取得
 
-	; GRAMアドレス再計算 （デバッグ用）
-	move.l	offset_ms_vdp_vram_addr(a5),d1
-	bsr	s_GRAPHIC4
-
 	move.l	8(a6),d1			* d1 : 引数(書き込む値)を取得
 
 	movea.l	offset_ms_vdp_vram(a5),a0
@@ -2712,6 +2733,7 @@ w_GRAPHIC4_mac:
 	.if DIFFDRAW=1 ;差分描画の実験
 	cmp.b	d1,d2
 	bne	@f
+	movea.l	offset_ms_vdp_gram_addr(a5),a0	* a0 を GRAM ポインタへ持ち替える (ここまでは VRAM の先頭を指している)
 	lea	4(a0),a0			* GRAMアドレスインクリメント
 	bra	8f
 	.endif
@@ -2775,8 +2797,13 @@ w_GRAPHIC4_mac:
 	move.l	d1,offset_ms_vdp_vram_addr(a5)
 	andi.w	#%00000000_00000000_01111111,d1	* ライン境界をまたいだか
 	bne	@f
-	lea.l	512*2-256*2(a0),a0		* 次のラインへ
+	; ラインをまたいだら GRAM 番地を VRAM 番地から計算し直す
+	; (ページの境界では GR プレーンが変わるため、単純に進めるだけではずれる)
+	move.l	offset_ms_vdp_vram_addr(a5),d1
+	bsr	s_GRAPHIC4
+	bra	7f
 @@:	move.l	a0,offset_ms_vdp_gram_addr(a5)
+7:
 
 	movem.l	(sp)+,d1-d3/a0-a5
 	unlk	a6
@@ -2787,10 +2814,6 @@ w_GRAPHIC5_mac:
 	movem.l	d1-d3/a0-a5,-(sp)
 
 	movea.l	ms_vdp_shared,a5		* ms_vdp_t へのポインタを取得
-	; GRAMアドレス再計算 （デバッグ用）
-	move.l	offset_ms_vdp_vram_addr(a5),d1
-	bsr	s_GRAPHIC5
-
 	move.l	8(a6),d1			* d1 : 引数(書き込む値)を取得
 
 	movea.l	offset_ms_vdp_vram(a5),a0
@@ -2909,8 +2932,13 @@ w_GRAPHIC5_mac:
 	move.l	d1,offset_ms_vdp_vram_addr(a5)
 	andi.w	#%00000000_00000000_01111111,d1	* ライン境界をまたいだか
 	bne	@f
-	lea.l	1024(a0),a0			* 一ライン飛ばす
+	; ラインをまたいだら GRAM 番地を VRAM 番地から計算し直す
+	; (ページの境界では GR プレーンが変わるため、単純に進めるだけではずれる)
+	move.l	offset_ms_vdp_vram_addr(a5),d1
+	bsr	s_GRAPHIC5
+	bra	7f
 @@:	move.l	a0,offset_ms_vdp_gram_addr(a5)
+7:
 
 	movem.l	(sp)+,d1-d3/a0-a5
 	unlk	a6
@@ -2921,10 +2949,6 @@ w_GRAPHIC6_mac:
 	movem.l	d1-d3/a0-a5,-(sp)
 
 	movea.l	ms_vdp_shared,a5		* ms_vdp_t へのポインタを取得
-
-	; GRAMアドレス再計算 （デバッグ用）
-	move.l	offset_ms_vdp_vram_addr(a5),d1
-	bsr	s_GRAPHIC6
 
 	move.l	8(a6),d1			* d1 : 引数(書き込む値)を取得
 
@@ -3028,8 +3052,13 @@ w_GRAPHIC6_mac:
 	move.l	d1,offset_ms_vdp_vram_addr(a5)
 	andi.w	#%00000000_00000000_11111111,d1	* ライン境界をまたいだか (GRAPHIC6は1ライン256バイト)
 	bne	@f
-	lea.l	1024(a0),a0			* 一ライン飛ばす
+	; ラインをまたいだら GRAM 番地を VRAM 番地から計算し直す
+	; (ページの境界では GR プレーンが変わるため、単純に進めるだけではずれる)
+	move.l	offset_ms_vdp_vram_addr(a5),d1
+	bsr	s_GRAPHIC6
+	bra	7f
 @@:	move.l	a0,offset_ms_vdp_gram_addr(a5)
+7:
 
 	movem.l	(sp)+,d1-d3/a0-a5
 	unlk	a6
@@ -3040,10 +3069,6 @@ w_GRAPHIC7_mac:
 	movem.l	d1-d3/a0-a5,-(sp)
 
 	movea.l	ms_vdp_shared,a5		* ms_vdp_t へのポインタを取得
-
-	; GRAMアドレス再計算 （デバッグ用）
-	move.l	offset_ms_vdp_vram_addr(a5),d1
-	bsr	s_GRAPHIC7
 
 	move.l	8(a6),d1			* d1 : 引数(書き込む値)を取得
 
@@ -3129,8 +3154,13 @@ w_GRAPHIC7_mac:
 	move.l	d1,offset_ms_vdp_vram_addr(a5)
 	andi.w	#%00000000_00000000_11111111,d1	* ライン境界をまたいだか (GRAPHIC7は1ライン256バイト)
 	bne	@f
-	lea.l	512*2-256*2(a0),a0		* 次のラインへ
+	; ラインをまたいだら GRAM 番地を VRAM 番地から計算し直す
+	; (ページの境界では GR プレーンが変わるため、単純に進めるだけではずれる)
+	move.l	offset_ms_vdp_vram_addr(a5),d1
+	bsr	s_GRAPHIC7
+	bra	7f
 @@:	move.l	a0,offset_ms_vdp_gram_addr(a5)
+7:
 
 	movem.l	(sp)+,d1-d3/a0-a5
 	unlk	a6

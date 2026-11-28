@@ -344,6 +344,12 @@ void ms_vdp_force_512dot_mode();
 extern int16_t ms_vdp_gram_line_ofs[4 * 2];
 
 /*
+ * VRAM 番地から GRAM 番地を計算し直す (ms_vdp.has)。
+ * VRAM の読み出しは vram_addr だけを進めるので、読み出した側から呼ぶ。
+ */
+void ms_vdp_update_gram_addr(void);
+
+/*
  * PCG を直接書き換えたあとで呼び、スプライト側の書き込み省略用の記録を実際の内容に合わせる
  */
 void ms_vdp_sprite_sync_pcg_shadow(int index, int count);
