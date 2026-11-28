@@ -813,11 +813,14 @@ r_SReg_1:
 	rts
 
 r_SReg_2:
+	btst.b	#0,offset_ms_vdp_s02(a5)	* 実行中のコマンドが無ければ時分割実行は不要
+	beq	1f
  	movem.l	d1-d7/a0-a4,-(sp)
  	move.l	a5,-(sp)	* 構造体のアドレスを引数に
  	jsr	ms_vdp_slice_exec
  	lea	4(sp),sp
  	movem.l	(sp)+,d1-d7/a0-a4
+1:
 
 	move.b	offset_ms_vdp_s02(a5),d0
 	move.b	GPIP,d1			* いったんレジスタに読む
