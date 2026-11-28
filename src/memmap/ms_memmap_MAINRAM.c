@@ -64,7 +64,11 @@ void ms_memmap_MAINRAM_init(THIS* instance, ms_memmap_t* memmap) {
 
     int page8k;
     for (page8k = 0; page8k < 8; page8k++) {
-        instance->base.page8k_pointers[page8k] = instance->base.buffer + (page8k * 0x2000);
+        // selected_segment に合わせる。命令フェッチとデータアクセスで
+        // 別のセグメントを指してはならない
+        instance->base.page8k_pointers[page8k] =
+            instance->base.buffer + (instance->selected_segment[page8k / 2] * 0x4000) +
+            ((page8k & 1) * 0x2000);
     }
 
     return;
