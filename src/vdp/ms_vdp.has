@@ -1421,10 +1421,10 @@ update_raster_interrupt_line:
 	btst.b	#7,offset_ms_vdp_r09(a5)	* R#9の bit7 が画面のライン数
 	beq	1f
 	; 212ラインの時
-	cmpi.w	#212,d0
+	cmpi.w	#212,d1
 	bra	2f
 1:	; 192ラインの時
-	cmpi.w	#192,d0
+	cmpi.w	#192,d1
 2:	bge	@f
 	; 画面内なので割り込みをかける
 	add.w	d1,d1
