@@ -10,13 +10,20 @@ ASMINC_DIR = $(SRC_DIR)/include
 
 # Z80 (R800) をエミュレートする CPU コアの選択
 #   classic : 従来のコア (src/ms_R800_30.has, ms_R800_flag.has)。MC68030 以降が必要
-# 例: make CPU_CORE=classic
+#   miyu    : みゆさん (miyu-rose) による MC68000 対応・高速化版 (src/ms_R800_00.has)。
+#             MC68000 でも動く。詳しくは doc/verify-mc68000.md
+# 例: make CPU_CORE=miyu
 CPU_CORE ?= classic
 ifeq ($(CPU_CORE),classic)
 CORE_OBJ_NAMES = ms_R800_30 ms_R800_flag
 CORE_DEFINE = CPU_CORE_CLASSIC
+EXE_NAME = ms
+else ifeq ($(CPU_CORE),miyu)
+CORE_OBJ_NAMES = ms_R800_00
+CORE_DEFINE = CPU_CORE_MIYU
+EXE_NAME = ms_miyu
 else
-$(error CPU_CORE=$(CPU_CORE) は未知のコアです (classic のいずれかを指定してください))
+$(error CPU_CORE=$(CPU_CORE) は未知のコアです (classic, miyu のいずれかを指定してください))
 endif
 
 # コアごとにオブジェクトの置き場所を分ける (条件アセンブル・条件コンパイルの結果が違うため)
@@ -245,15 +252,16 @@ $(BUILD_DIR):
 
 copy_to_target_all: copy_to_target copy_to_target_debug
 
+# 実行ファイルはコアごとに名前を変える (classic: ms.x / ms_debug.x、miyu: ms_miyu.x / ms_miyu_debug.x)
 copy_to_target: ${BUILD_DIR} ${BUILD_DIR}/ms.x
-	cp ${BUILD_DIR}/ms.x ${EXE_DIR}/
-	cp ${BUILD_DIR}/ms.x.elf ${EXE_DIR}/
-	$(if $(INSTALL_DIR),cp ${BUILD_DIR}/ms.x $(INSTALL_DIR)/)
+	cp ${BUILD_DIR}/ms.x ${EXE_DIR}/$(EXE_NAME).x
+	cp ${BUILD_DIR}/ms.x.elf ${EXE_DIR}/$(EXE_NAME).x.elf
+	$(if $(INSTALL_DIR),cp ${BUILD_DIR}/ms.x $(INSTALL_DIR)/$(EXE_NAME).x)
 
 copy_to_target_debug: ${BUILD_DIR} ${BUILD_DIR}/ms_debug.x
-	cp ${BUILD_DIR}/ms_debug.x ${EXE_DIR}/
-	cp ${BUILD_DIR}/ms_debug.x.elf ${EXE_DIR}/
-	$(if $(INSTALL_DIR),cp ${BUILD_DIR}/ms_debug.x $(INSTALL_DIR)/)
+	cp ${BUILD_DIR}/ms_debug.x ${EXE_DIR}/$(EXE_NAME)_debug.x
+	cp ${BUILD_DIR}/ms_debug.x.elf ${EXE_DIR}/$(EXE_NAME)_debug.x.elf
+	$(if $(INSTALL_DIR),cp ${BUILD_DIR}/ms_debug.x $(INSTALL_DIR)/$(EXE_NAME)_debug.x)
 
 $(SRC_DIR)/ms.h: $(SRC_DIR)/../version.h
 	touch $(SRC_DIR)/ms.h
@@ -319,8 +327,8 @@ sd:
 		echo "エラー: ボリュームが見つかりません: $(SD_VOLUME)"; \
 		exit 1; \
 	}
-	cp $(EXE_DIR)/ms.x "$(SD_VOLUME)"
-	cp $(EXE_DIR)/ms_debug.x "$(SD_VOLUME)"
+	cp $(EXE_DIR)/$(EXE_NAME).x "$(SD_VOLUME)"
+	cp $(EXE_DIR)/$(EXE_NAME)_debug.x "$(SD_VOLUME)"
 	diskutil eject "$(SD_VOLUME)"
 
 # Test program
