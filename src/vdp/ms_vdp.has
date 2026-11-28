@@ -33,6 +33,11 @@
 	.xref	ms_vdp_sprite_sync_pcg_shadow
 	.xref	write_vram_TEXT1,write_vram_TEXT2,write_vram_MULTICOLOR
 	.xref	write_vram_DEFAULT,write_vram_SCREEN10,write_vram_SCREEN12
+	.ifdef	CPU_CORE_MIYU
+	.xref	force_yield_check	* 中断要求を立てたら次の命令で確認させる (新しい CPU コア)
+	.xref	emu_counter_skew	* 中断確認の前倒しで emu_counter に水増しした分 (新しい CPU コア)
+	.xdef	ms_vdp_draw_on_int_return
+	.endif
 	.xref	ms_vdp_gram_line_ofs	* SCREEN 6/7 の GRAM の書き込み先 (ms_vdp.c)
 
 	;.xdef	ms_vdp
@@ -490,6 +495,22 @@ vsync_interrupt:
 
 	; HSYNCカウンタを0に戻す
 	move.w	#0,hsync_counter
+	.ifdef	CPU_CORE_MIYU
+	bsr	arm_raster_countdown
+
+	; 走査線割り込みを使わないフレームでは HSYNC 割り込みそのものを止める。
+	; 毎秒 31,910 回の割り込みが丸ごと消える。
+	cmp.b	#0,offset_ms_vdp_disablehsyncint(a5)
+	bne	9f
+	btst.b	#4,offset_ms_vdp_r00(a5)	* VDP IE1（R#0 bit4）
+	beq	9f
+	cmp.w	#$ffff,raster_interrupt_line
+	beq	9f
+	ori.b	#%10000000,IERA		* HSYNC 割り込みを許可
+	bra	8f
+9:	andi.b	#%01111111,IERA		* HSYNC 割り込みを禁止
+8:
+	.endif
 
 	; VDP再描画処理実行済みフラグをクリア
 	move.w	#0,vdp_vsync_draw_fired
@@ -524,6 +545,12 @@ vsync_interrupt:
 
 	; VSYNC割り込みをスキップする/しないに関わらず、cpu_yieldは 1/60秒ごとにセットする (ウェイトの計算などで実時間を知る必要があるため)
 	move.b	#$01,cpu_yield			* cpu_yield
+	.ifdef	CPU_CORE_MIYU
+	; ホスト側の処理も 1/60秒ごとに起こす。画面更新は割り込み復帰の通知で行うので
+	; 特定の走査線を待つ必要はない
+	move.w	#$1,emu_yield
+	jsr	force_yield_check
+	.endif
 
 	; --framerate の指定によって、VSYNC割り込みをスキップするかどうかを決める
 	; $ffffffff : auto - 前の割り込み処理が終わっていない時は自動でスキップ
@@ -547,10 +574,18 @@ vsync_interrupt:
 1:	; 1 - 99999
 	; emu_counter の増加量が framerate_control に達していなかったら割り込みを一回スキップ(実験)
 	move.l	emu_counter,d0
+	.ifdef	CPU_CORE_MIYU
+	sub.l	emu_counter_skew,d0	* 中断確認の前倒しで水増しした分を除く
+	.endif
 	sub.l	emu_counter_latch2,d0
 	cmp.l	framerate_control,d0
 	ble	9f	* 割り込みスキップ
+	.ifdef	CPU_CORE_MIYU
+	add.l	emu_counter_latch2,d0	* d0 を補正後の emu_counter に戻す
+	move.l	d0,emu_counter_latch2
+	.else
 	move.l	emu_counter,emu_counter_latch2
+	.endif
 	bra	8f	* 割り込みをかける
 
 8:	;	VDPの割り込み処理
@@ -565,6 +600,48 @@ vsync_interrupt:
 9:	movem.l	(sp)+,d0/a0/a5
 	rte
 
+	.ifdef	CPU_CORE_MIYU
+hsync_interrupt:
+	; 新しい CPU コア用。レジスタを使わないので退避が要らない
+
+	; どこでVSYNC割り込みがかかっているかを確認するためにテキストパレットの色を変えている場合
+	; ここで割り込み終了を判定してパレットを戻す
+	; (このコアでは走査線割り込みを使わないフレームは HSYNC 割り込みを止めるので、戻らないことがある)
+	.if 	VSYNCDEBUG=1
+		cmp.w	#0,cpu_in_interrupt
+		bne	@f
+		move.w	#%00000_00000_00000_0,t_palette
+@@:	.endif
+
+	; 走査線割り込みまでの残りを数える
+	addq.w	#1,hsync_counter
+	subq.w	#1,hs_left_raster
+	beq	hs_raster
+	; 画面更新は Z80 が割り込みから戻る時に通知されるので、ここでは見ない
+hs_exit:
+	rte
+
+hs_raster:
+	move.w	#$7fff,hs_left_raster	* このフレームではもう来ない
+	bsr	raster_interrupt		* ラスタ割り込み
+	bra	hs_exit
+
+*
+*	Z80 が割り込み処理から戻ったときに CPU コアから呼ばれる。1 フレームに 1 回だけ画面を更新する。
+*	C の ABI に従うので d2-d7 / a2-a6 は呼ばれた側が守る。
+*
+ms_vdp_draw_on_int_return:
+	tst.w	vdp_vsync_draw_fired
+	bne	9f
+	move.w	#1,vdp_vsync_draw_fired
+	movem.l	d1-d7/a0-a4,-(sp)
+	move.l	ms_vdp_shared,-(sp)	* 構造体のアドレスを引数に
+	jsr	ms_vdp_vsync_draw
+	lea	4(sp),sp
+	movem.l	(sp)+,d1-d7/a0-a4
+9:	rts
+
+	.else
 hsync_interrupt:
 	movem.l	d0/a5,-(sp)
 	movea.l	ms_vdp_shared,a5
@@ -628,8 +705,15 @@ hsync_interrupt:
 @@:	movem.l	(sp)+,d0/a5	
 	rte
 
+	.endif
+
 raster_interrupt:
+	.ifdef	CPU_CORE_MIYU
+	movem.l	d0/a0/a5,-(sp)
+	movea.l	ms_vdp_shared,a5	* 新しいコアの hsync_interrupt は a5 を用意しない
+	.else
 	movem.l	d0/a0,-(sp)
+	.endif
 	cmp.b	#0,offset_ms_vdp_disablehsyncint(a5)
 	bne	9f				* HSYNC割り込みが禁止されている場合は何もしない
 	btst.b	#4,offset_ms_vdp_r00(a5)	* VDP IE1 (R#0のbit4) をみて、HSYNC割り込みが許可されているかを調べる
@@ -638,6 +722,9 @@ raster_interrupt:
 	bset.b	#0,offset_ms_vdp_s01(a5)	* VDP S#1の bit0に、HSYNC割り込み発生フラグを立てる。これとS#0の VSYNC割り込みがZ80のINT端子の状態を表している。
 	bset.b	#1,ms_vdp_int			* HSYNC割り込み要求フラグを立てる
 	move.b	#$01,sub_yield			* sub_yield 
+	.ifdef	CPU_CORE_MIYU
+	jsr	force_yield_check
+	.endif
 
 	; どこでラスタ割り込みがかかっているかを確認するためにテキストパレットの色を変える
 	.if 	RASTERDEBUG=1
@@ -649,7 +736,11 @@ raster_interrupt:
 		move.w	d0,raster_debug
 @@:	.endif
 
+	.ifdef	CPU_CORE_MIYU
+9:	movem.l	(sp)+,d0/a0/a5
+	.else
 9:	movem.l	(sp)+,d0/a0
+	.endif
 	rts
 
 raster_debug:
@@ -667,6 +758,10 @@ emu_counter_latch2:
 
 hsync_vec_original:
 	.dc.l	0
+	.ifdef	CPU_CORE_MIYU
+hs_left_raster:			* 走査線割り込みまでの残りの HSYNC 数 (新しい CPU コア)
+	.dc.w	$7fff
+	.endif
 hsync_counter:
 	.dc.w	0
 
@@ -730,8 +825,10 @@ errms_raster_in_use:
 	.dc.b	'ラスタ割り込みは使用中です',0,0
 
 	.even
+	.ifndef	CPU_CORE_MIYU
 cpu_in_interrupt_d:		* エッジ検出用
 	.dc.w	0
+	.endif
 
 	.text
 
@@ -1477,10 +1574,35 @@ update_raster_interrupt_line:
 	addi.w	#HSYNC_BACKLINES_192,d1	; hsync_counterが0にリセットされてから0ライン目が表示されるまでの差を補正
 2:	; 画面内なので割り込みをかける
 	move.w	d1,raster_interrupt_line
+	.ifdef	CPU_CORE_MIYU
+	bra	arm_raster_countdown
+	.else
 	rts
+	.endif
 @@:	; 画面外なので割り込みをかけない
 	move.w	#$ffff,raster_interrupt_line
-	rts	
+	.ifdef	CPU_CORE_MIYU
+	move.w	#$7fff,hs_left_raster
+	.endif
+	rts
+
+	.ifdef	CPU_CORE_MIYU
+*
+*	ラスタ割り込みまでの残り走査線数を求める (新しい CPU コア)
+*
+arm_raster_countdown:
+	move.l	d1,-(sp)		* 割り込み中から呼ばれるので壊さない
+	move.w	raster_interrupt_line,d1
+	cmp.w	#$ffff,d1
+	beq	1f
+	addq.w	#1,d1			* 加算前の値と比べていたので 1 ずらす
+	sub.w	hsync_counter,d1
+	bgt	2f
+1:	move.w	#$7fff,d1		* 割り込み無し、またはすでに過ぎている
+2:	move.w	d1,hs_left_raster
+	move.l	(sp)+,d1
+	rts
+	.endif	
 
 ; R#23 は縦スクロール
 w_R23:					
