@@ -35,7 +35,8 @@ LD = $(CROSS)gcc
 
 CFLAGS = -g -std=gnu90 -c -m68000 -O3 -finput-charset=UTF-8 -fexec-charset=CP932 -I${UTHASH_DIR}
 CFLAGS_DEBUG = -g -std=gnu90 -c -m68000 -DDEBUG -finput-charset=UTF-8 -fexec-charset=CP932 -I${UTHASH_DIR}
-LDFLAGS = src/disk/9scdrv/_X_KPCHK_elf.o -lm -lbas -liocs -ldos -Wl,-e,msboot_start
+KPCHK_OBJ = $(DISK_9SCDRV_DIR)/_X_KPCHK_elf.o
+LDFLAGS = -lm -lbas -liocs -ldos -Wl,-e,msboot_start
 #LDFLAGS = src/disk/9scdrv/_X_KPCHK_elf.o -lm -lbas -liocs -ldos
 #GCC_OPTS = -c -O -g -finput-charset=UTF-8 -fexec-charset=CP932
 
@@ -133,6 +134,7 @@ OBJS_DEBUG = $(BUILD_DIR)/msboot_mac.o \
 		$(BUILD_DIR)/ms_iomap_mac_d.o \
 		$(BUILD_DIR)/ms_sysvalue_mac_d.o \
 		$(BUILD_DIR)/ms_sub_mac_d.o \
+		$(BUILD_DIR)/ms_trap_mac_d.o \
 		$(BUILD_DIR)/ms_peripherals_mac_d.o \
 		$(BUILD_DIR)/ms_rtc_d.o \
 		$(BUILD_DIR)/ms_psg_d.o \
@@ -217,10 +219,10 @@ copy_to_target_debug: ${BUILD_DIR} ${BUILD_DIR}/ms_debug.x
 $(SRC_DIR)/ms.h: $(SRC_DIR)/../version.h
 	touch $(SRC_DIR)/ms.h
 
-${BUILD_DIR}/ms.x: $(OBJS)
+${BUILD_DIR}/ms.x: $(OBJS) $(KPCHK_OBJ)
 	$(LD) -o $@ $^ $(LDFLAGS) 
 
-${BUILD_DIR}/ms_debug.x: $(OBJS_DEBUG)
+${BUILD_DIR}/ms_debug.x: $(OBJS_DEBUG) $(KPCHK_OBJ)
 	$(LD) -o $@ $^ $(LDFLAGS) 
 
 # --- C ソース (全サブフォルダ共通。vpath でソースを探索) ---
@@ -229,6 +231,10 @@ ${BUILD_DIR}/%.o: %.c $(HEADERS)
 
 ${BUILD_DIR}/%_d.o: %.c $(HEADERS)
 	$(CC) $(CFLAGS_DEBUG) $< -o $@
+
+# リンクに使う _X_KPCHK_elf.o は、同梱の X68000 形式オブジェクトから変換して作る
+$(KPCHK_OBJ): $(DISK_9SCDRV_DIR)/_X_KPCHK.O
+	x68k2elf.py $< $@
 
 # --- アセンブラソース (CP932 シャドウツリーを作ってからアセンブル) ---
 # 全アセンブラソースを CP932 に変換して $(ASMSRC_DIR)/ にツリー複製する

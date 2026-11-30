@@ -7,7 +7,7 @@
 #include <stdlib.h>
 
 #include "../ms.h"
-#include "../peripheral/ms_SCC.h"
+#include "../peripheral/ms_scc.h"
 #include "ms_memmap.h"
 
 #define THIS ms_memmap_driver_MEGAROM_KONAMI_SCC_t
