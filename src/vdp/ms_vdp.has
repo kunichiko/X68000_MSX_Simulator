@@ -1335,6 +1335,9 @@ w_R9:	move.b	d1,offset_ms_vdp_r09(a5)
 	movea.l	offset_ms_vdp_update_resolution(a0),a0
 	jsr	(a0)
 	lea.l	4(sp),sp
+	; LN (192/212ライン) が変わると表示0ライン目までの HSYNC 数も変わるので、
+	; 走査線割り込みの行を計算し直す (解像度の更新で CRTC はすでに切り替わっている)
+	bsr	update_raster_interrupt_line
 	rts
 
 w_R14:	andi.l	#%00000000_00000111,d1	* d1.l = 00000000_00000000_00000AAA
