@@ -13,6 +13,7 @@ unsigned char p_FE;
 unsigned char p_FF;
 
 int ms_iomap_init(void);
+void ms_memmap_init(void);
 
 extern void* ms_mainmem_ptr;
 extern int* ms_instructions_ptr;
@@ -21,6 +22,7 @@ ms_z80* context;
 ms_cpu_state state;
 
 void ms_z80_init(ms_z80* const z) {
+	ms_memmap_init();
 	ms_iomap_init();
 	context = z;
 
