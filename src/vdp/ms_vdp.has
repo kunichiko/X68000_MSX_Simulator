@@ -473,7 +473,9 @@ ms_vdp_init_mac:
 
 VSYNCDEBUG	.equ	1		* 1: VSYNC割り込みのデバッグを有効にする
 RASTERDEBUG	.equ	1		* 1: ラスタ割り込みのデバッグを有効にする
-HSYNC_BACKLINES	.equ	140		* hsync_counterが0にリセットされてから0ライン目が表示されるまでの数
+HSYNC_BACKLINES_192	.equ	140	* hsync_counterが0にリセットされてから0ライン目が表示されるまでの数
+HSYNC_BACKLINES_212	.equ	100	* 212ラインでは垂直表示期間が長いぶん短くなる
+					* 値は CRTC の R#4-(R#7-R#6)。ms_vdp.c の crtc_values と対応する
 
 vsync_interrupt:
 	movem.l	d0/a0/a5,-(sp)
@@ -579,7 +581,7 @@ hsync_interrupt:
 
 	; VSYNCの代わりにHSYNCの最終行付近を使ってみる
 	; → やってみたが、最終表示ラインの直後にVSYNC割り込みがかかっているので効果はなかった
-; 	cmp.w	#192*2+HSYNC_BACKLINES+1,d0
+; 	cmp.w	#192*2+HSYNC_BACKLINES_192+1,d0
 ; 	bne	@f
 ; 	bsr	vsync_interrupt_2
 ; @@:
@@ -812,22 +814,17 @@ r_SReg_2:
 
 	move.b	offset_ms_vdp_s02(a5),d0
 	move.b	GPIP,d1			* いったんレジスタに読む
-	; VDP S#2 b6:垂直帰線期間(0:帰線期間,1:表示期間) の設定
+	andi.b	#%10011111,d0		* VR と HR はここで作り直す
+	; VDP S#2 b6(VR):垂直帰線期間中に 1、表示期間中に 0
 	btst.l	#4,d1			* GPIP b4:垂直帰線期間かどうか (0:垂直帰線期間 1:垂直帰線期間外(表示期間))
-	beq	_rs2_vsync
-_rs2_vdisp:
-	ori.b	#%01000000,d0
-	; 表示期間の時は、水平帰線期間かどうかも設定
+	bne	1f
+	ori.b	#%01000000,d0		* 垂直帰線期間なので VR は 1
+1:	; VDP S#2 b5(HR):水平帰線期間中に 1、表示期間中に 0 (openMSX の getHR と同じ)
+	; HR は水平方向のタイミングだけで決まり、垂直帰線期間中も同じように変化する
 	; TODO: 31kHzで表示してせいで水平帰線期間が2倍になるので、その対策が必要(ポーリングされると困る)
 	btst.l	#7,d1			* GPIP b7:水平帰線期間かどうか (0:水平同期期間外(表示期間) 1:水平同期期間)
-	bne	1f
-	ori.b	#%00100000,d0		* VDP S#2 b5:水平帰線期間(0:帰線期間,1:表示期間)
-	bra	@f
-1:	andi.b	#%11011111,d0		* VDP S#2 b5:水平帰線期間(0:帰線期間,1:表示期間)
-	bra	@f
-_rs2_vsync:
-	andi.b	#%10111111,d0
-	ori.b	#%00100000,d0		* VDP S#2 b5:水平帰線期間(0:帰線期間,1:表示期間)
+	beq	@f
+	ori.b	#%00100000,d0		* 水平帰線期間なので HR は 1
 
 @@:	move.b	d0,offset_ms_vdp_s02(a5) * 一応書き戻し
 	rts
@@ -1338,6 +1335,9 @@ w_R9:	move.b	d1,offset_ms_vdp_r09(a5)
 	movea.l	offset_ms_vdp_update_resolution(a0),a0
 	jsr	(a0)
 	lea.l	4(sp),sp
+	; LN (192/212ライン) が変わると表示0ライン目までの HSYNC 数も変わるので、
+	; 走査線割り込みの行を計算し直す (解像度の更新で CRTC はすでに切り替わっている)
+	bsr	update_raster_interrupt_line
 	rts
 
 w_R14:	andi.l	#%00000000_00000111,d1	* d1.l = 00000000_00000000_00000AAA
@@ -1421,14 +1421,17 @@ update_raster_interrupt_line:
 	btst.b	#7,offset_ms_vdp_r09(a5)	* R#9の bit7 が画面のライン数
 	beq	1f
 	; 212ラインの時
-	cmpi.w	#212,d0
+	cmpi.w	#212,d1
+	bge	@f			* 画面外
+	add.w	d1,d1
+	addi.w	#HSYNC_BACKLINES_212,d1	; hsync_counterが0にリセットされてから0ライン目が表示されるまでの差を補正
 	bra	2f
 1:	; 192ラインの時
-	cmpi.w	#192,d0
-2:	bge	@f
-	; 画面内なので割り込みをかける
+	cmpi.w	#192,d1
+	bge	@f			* 画面外
 	add.w	d1,d1
-	addi.w	#HSYNC_BACKLINES,d1	; hsync_counterが0にリセットされてから0ライン目が表示されるまでの差を補正
+	addi.w	#HSYNC_BACKLINES_192,d1	; hsync_counterが0にリセットされてから0ライン目が表示されるまでの差を補正
+2:	; 画面内なので割り込みをかける
 	move.w	d1,raster_interrupt_line
 	rts
 @@:	; 画面外なので割り込みをかけない
