@@ -78,6 +78,7 @@
 
 	.xref	ms_vdp_slice_exec
 	.xref	ms_vdp_shared
+	.xref	ms_vdp_draw_on_int_return
 offset_ms_vdp_s02		equ	50
 
 	; CPUから見える8Kバイト単位のメモリのポインタ配列
@@ -3154,9 +3155,21 @@ RET:	move.w	sp_(a3),d0
 	addq.w	#2,sp_(a3)
 	cmp.w	interrupt_return,d0	* 割り込み発生時にセットした戻り先アドレスに戻ったか？
 	bne	@f
-	move.w	#0,interrupt_return
+	bsr	int_ret_notify		* 割り込みから戻ったことを知らせる
 @@:	move.w	d0,d7
 	PC_page_set
+	rts
+
+*
+*	割り込み処理から戻ったことを VDP 側へ知らせる (画面の更新はここから行う)。
+*	以前は HSYNC 割り込みのたびに cpu_in_interrupt の立ち下がりを見張っていたが、
+*	下ろす側から通知するようにした。d0 (戻り先アドレス) は壊さない。
+*
+int_ret_notify:
+	move.w	#0,interrupt_return
+	move.l	d0,-(sp)
+	jsr	ms_vdp_draw_on_int_return
+	move.l	(sp)+,d0
 	rts
 
 	.dc.w	11			* サイクル数
@@ -5553,7 +5566,10 @@ RETI:	move.w	sp_(a3),d0
 	jsr	ms_read_mem_16
 	addq.w	#2,sp_(a3)
 	; RETI 命令が来たら無条件で割り込みが終わったと判断する (framecon=autoの対応)
-	move.w	#0,interrupt_return
+	tst.w	interrupt_return
+	beq	@f
+	bsr	int_ret_notify		* 割り込みから戻ったことを知らせる
+@@:
 	move.w	d0,d7
 	PC_page_set
 	rts
