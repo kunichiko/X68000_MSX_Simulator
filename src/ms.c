@@ -115,7 +115,6 @@ unsigned short host_rate = 1;
 volatile extern unsigned short ms_vsync_interrupt_tick;
 volatile extern unsigned short ms_vdp_vsync_rate;
 volatile extern unsigned int framerate_control;
-volatile extern unsigned short host_line;
 volatile extern unsigned int int_skip_counter;
 volatile extern unsigned int int_exec_counter;
 typedef struct interrupt_history_st {
@@ -143,8 +142,7 @@ void printHelpAndExit(char* progname) {
     fprintf(stderr, " --hostrate host key operation rate (1-60)\n");
     fprintf(stderr, "    1: every frame, 2: every 2 frames, ...\n");
     fprintf(stderr, "    default is 3.\n");
-    fprintf(stderr, " --hostline host interruption line (1-500)\n");
-    fprintf(stderr, "    default is 200th line.\n");
+    fprintf(stderr, " --hostline (obsolete, ignored)\n");
     fprintf(stderr, " --hostdebug\n");
     fprintf(stderr, "    enable host process debug mode.\n");
     fprintf(stderr, " --disablekanji\n");
@@ -539,18 +537,9 @@ int main(int argc, char* argv[]) {
             }
             break;
         case 'D':  // --hostline N オプション
-            // ホスト処理ライン番号の設定
-            longopt = &longopts[longindex];
-            if (longopt->has_arg && optarg != NULL) {
-                host_line = atoi(optarg);
-                if (host_line < 1 || host_line > 500) {
-                    printf("ホスト処理ライン番号が不正です\n");
-                    printHelpAndExit(argv[0]);
-                }
-            } else {
-                printf("ホスト処理遅延カウントが指定されていません\n");
-                printHelpAndExit(argv[0]);
-            }
+            // 廃止。ホスト側の処理は VSYNC ごとに、画面の更新は Z80 が割り込みから戻った時に行うようになった。
+            // 既存の起動オプションが使えなくならないよう、受け付けて無視する
+            printf("--hostline は廃止されたので無視します\n");
             break;
         case 'S':  // --disablescc オプション
             // SCC音源の無効化
