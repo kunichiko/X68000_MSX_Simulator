@@ -26,7 +26,9 @@
 	.xref	write_port_FF
 
 	.xdef	ms_cpu_mem_ptr_array
+	.xdef	ms_cpu_mem_rptr_array,ms_cpu_mem_wptr_array
 	.xdef	ms_memmap_current_ptr
+	.xdef	ms_memmap_current_rptr,ms_memmap_current_wptr
 
 	.xdef	ms_read_mem_8
 	.xdef	ms_read_mem_16
@@ -139,18 +141,20 @@ ms_write_mem_16:
 
 ms_memmap_current_ptr:
 	.dc.l	ms_cpu_mem_ptr_array		* Cから参照するためのポインタ
-
+ms_memmap_current_rptr:
+	.dc.l	ms_cpu_mem_rptr_array		* Cから参照するためのポインタ
+ms_memmap_current_wptr:
+	.dc.l	ms_cpu_mem_wptr_array		* Cから参照するためのポインタ
 
 ; CPUから見える8Kバイト単位のメモリのポインタ配列
 ms_cpu_mem_ptr_array:
-	.dc.l	0
-	.dc.l	0
-	.dc.l	0
-	.dc.l	0
-	.dc.l	0
-	.dc.l	0
-	.dc.l	0
-	.dc.l	0
+	.dc.l	0,0,0,0,0,0,0,0
+; データを直接読み書きしてよいページのポインタ配列 (NULL のページは C のドライバを経由する)
+; 16ビットのアドレスをそのまま添字にできるよう、符号付きで見たページ先頭を引いた値が入る
+ms_cpu_mem_rptr_array:
+	.dc.l	0,0,0,0,0,0,0,0
+ms_cpu_mem_wptr_array:
+	.dc.l	0,0,0,0,0,0,0,0
 
 	.text
 
