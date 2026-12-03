@@ -32,6 +32,10 @@
 	.xref	ms_vdp_sprite_sync_pcg_shadow
 	.xref	write_vram_TEXT1,write_vram_TEXT2,write_vram_MULTICOLOR
 	.xref	write_vram_DEFAULT,write_vram_SCREEN10,write_vram_SCREEN12
+	.ifdef	CPU_CORE_MIYU
+	.xref	force_yield_check	* 中断要求を立てたら次の命令で確認させる (新しい CPU コア)
+	.xref	emu_counter_skew	* 中断確認の前倒しで emu_counter に水増しした分 (新しい CPU コア)
+	.endif
 	.xdef	ms_vdp_draw_on_int_return
 	.xref	ms_vdp_gram_line_ofs	* SCREEN 6/7 の GRAM の書き込み先 (ms_vdp.c)
 
@@ -541,6 +545,9 @@ vsync_interrupt:
 	; ホスト側の処理も 1/60秒ごとに起こす。画面更新は割り込み復帰の通知で行うので
 	; 特定の走査線を待つ必要はない
 	move.w	#$1,emu_yield
+	.ifdef	CPU_CORE_MIYU
+	jsr	force_yield_check
+	.endif
 
 	; --framerate の指定によって、VSYNC割り込みをスキップするかどうかを決める
 	; $ffffffff : auto - 前の割り込み処理が終わっていない時は自動でスキップ
@@ -564,10 +571,18 @@ vsync_interrupt:
 1:	; 1 - 99999
 	; emu_counter の増加量が framerate_control に達していなかったら割り込みを一回スキップ(実験)
 	move.l	emu_counter,d0
+	.ifdef	CPU_CORE_MIYU
+	sub.l	emu_counter_skew,d0	* 中断確認の前倒しで水増しした分を除く
+	.endif
 	sub.l	emu_counter_latch2,d0
 	cmp.l	framerate_control,d0
 	ble	9f	* 割り込みスキップ
+	.ifdef	CPU_CORE_MIYU
+	add.l	emu_counter_latch2,d0	* d0 を補正後の emu_counter に戻す
+	move.l	d0,emu_counter_latch2
+	.else
 	move.l	emu_counter,emu_counter_latch2
+	.endif
 	bra	8f	* 割り込みをかける
 
 8:	;	VDPの割り込み処理
@@ -634,6 +649,9 @@ raster_interrupt:
 	bset.b	#0,offset_ms_vdp_s01(a5)	* VDP S#1の bit0に、HSYNC割り込み発生フラグを立てる。これとS#0の VSYNC割り込みがZ80のINT端子の状態を表している。
 	bset.b	#1,ms_vdp_int			* HSYNC割り込み要求フラグを立てる
 	move.b	#$01,sub_yield			* sub_yield 
+	.ifdef	CPU_CORE_MIYU
+	jsr	force_yield_check
+	.endif
 
 	; どこでラスタ割り込みがかかっているかを確認するためにテキストパレットの色を変える
 	.if 	RASTERDEBUG=1
