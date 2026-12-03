@@ -12,3 +12,10 @@
 exe/ms.ini diff=sjis
 test/misc/*.has diff=sjis
 test/misc/*.zms diff=sjis
+
+# 改行コードは LF に統一する (チェックアウト時も LF)。
+# 例外として、X68000 実機上で直接読み書きするファイルは CRLF のまま、
+# git に改行コードを変換させない。
+* text=auto eol=lf
+exe/ms.ini -text
+test/misc/** -text
