@@ -293,10 +293,13 @@ int main(int argc, char* argv[]) {
     printf("[[ MSX Simulator MS.X %s]]\n", MS_dot_X_VERSION);
 
     unsigned int mpu_type = _iocs_mpu_stat();
+#ifdef CPU_CORE_CLASSIC
+    // 従来の CPU コアは MC68030 の命令を使っている
     if ((mpu_type & 0xf) < 3) {
         printf("MS.X の動作には 68030以上が必要です\n");
         ms_exit_failure();
     }
+#endif
     printf("MPU type: %04X\n", mpu_type);
 
     // デフォルトの初期化
@@ -1129,6 +1132,13 @@ int emuLoopImpl(unsigned int pc, unsigned int counter) {
         framerate /= ms_vdp_vsync_rate;
         int frac = 60 / ms_vdp_vsync_rate;
         printf("loop=%08d [%d/%d]\ncycle=%08ld wait=%ld\n", emuLoopCounter, framerate, frac, cpu_cycle_last, cpu_cycle_wait);
+#ifdef CPU_CORE_MIYU
+        {
+            // 新しい CPU コアが高速経路 (MC68000/68010 用) で動いているか
+            extern volatile unsigned char cpu_fast_enabled;
+            printf("cpu=%s\n", cpu_fast_enabled ? "FAST" : "safe");
+        }
+#endif
         printf("COUNTER=%08x, inttick=%08d\n", counter, ms_vsync_interrupt_tick);
         dump(pc >> 16, pc & 0x1fff);
     }
