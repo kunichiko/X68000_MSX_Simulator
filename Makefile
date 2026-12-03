@@ -7,7 +7,24 @@ PERIPHERAL_DIR = $(SRC_DIR)/peripheral
 UTHASH_DIR = $(SRC_DIR)/submodules/uthash/src
 
 ASMINC_DIR = $(SRC_DIR)/include
+
+# Z80 (R800) をエミュレートする CPU コアの選択
+#   classic : 従来のコア (src/ms_R800_30.has, ms_R800_flag.has)。MC68030 以降が必要
+# 例: make CPU_CORE=classic
+CPU_CORE ?= classic
+ifeq ($(CPU_CORE),classic)
+CORE_OBJ_NAMES = ms_R800_30 ms_R800_flag
+CORE_DEFINE = CPU_CORE_CLASSIC
+else
+$(error CPU_CORE=$(CPU_CORE) は未知のコアです (classic のいずれかを指定してください))
+endif
+
+# コアごとにオブジェクトの置き場所を分ける (条件アセンブル・条件コンパイルの結果が違うため)
+ifeq ($(CPU_CORE),classic)
 BUILD_DIR = build
+else
+BUILD_DIR = build/$(CPU_CORE)
+endif
 EXE_DIR = exe
 
 # 環境依存の設定は以下の順で読み込む。いずれも任意で、環境変数や
@@ -33,8 +50,8 @@ CC = $(CROSS)gcc
 AS = run68 $(HAS060)
 LD = $(CROSS)gcc
 
-CFLAGS = -g -std=gnu90 -c -m68000 -O3 -finput-charset=UTF-8 -fexec-charset=CP932 -I${UTHASH_DIR}
-CFLAGS_DEBUG = -g -std=gnu90 -c -m68000 -DDEBUG -finput-charset=UTF-8 -fexec-charset=CP932 -I${UTHASH_DIR}
+CFLAGS = -g -std=gnu90 -c -m68000 -O3 -finput-charset=UTF-8 -fexec-charset=CP932 -I${UTHASH_DIR} -D$(CORE_DEFINE)
+CFLAGS_DEBUG = -g -std=gnu90 -c -m68000 -DDEBUG -finput-charset=UTF-8 -fexec-charset=CP932 -I${UTHASH_DIR} -D$(CORE_DEFINE)
 KPCHK_OBJ = $(DISK_9SCDRV_DIR)/_X_KPCHK_elf.o
 LDFLAGS = -lm -lbas -liocs -ldos -Wl,-e,msboot_start
 #LDFLAGS = src/disk/9scdrv/_X_KPCHK_elf.o -lm -lbas -liocs -ldos
@@ -47,7 +64,7 @@ LDFLAGS = -lm -lbas -liocs -ldos -Wl,-e,msboot_start
 # 例: make ASEXTRA='-s CHECKVKIND'
 ASEXTRA ?=
 
-ASFLAGS = -i $(SRC_DIR) -i $(ASMINC_DIR) -i $(VDP_DIR) -i $(MEMMAP_DIR) -i ${DISK_DIR} -i ${PERIPHERAL_DIR} -w0 $(ASEXTRA)
+ASFLAGS = -i $(SRC_DIR) -i $(ASMINC_DIR) -i $(VDP_DIR) -i $(MEMMAP_DIR) -i ${DISK_DIR} -i ${PERIPHERAL_DIR} -w0 -s $(CORE_DEFINE) $(ASEXTRA)
 ASFLAGS_DEBUG = -d -s DEBUG $(ASFLAGS)
 
 # ソースを探索するディレクトリ (vpath でサブフォルダごとの重複ルールを1組にまとめる)
@@ -67,11 +84,14 @@ ASMSRC_DIR = $(BUILD_DIR)/asmsrc
 ASM_SOURCES = $(shell find $(SRC_DIR) -type f \( -name '*.has' -o -name '*.mac' -o -name '*.MAC' -o -name '*.equ' \))
 ASM_STAMP = $(ASMSRC_DIR)/.stamp
 
+# 選択した CPU コアのオブジェクト
+CORE_OBJS = $(patsubst %,$(BUILD_DIR)/%_mac.o,$(CORE_OBJ_NAMES))
+CORE_OBJS_DEBUG = $(patsubst %,$(BUILD_DIR)/%_mac_d.o,$(CORE_OBJ_NAMES))
+
 # オブジェクトファイルのリストを変数にまとめる
 OBJS =	$(BUILD_DIR)/msboot_mac.o \
 		$(BUILD_DIR)/ms.o \
-		$(BUILD_DIR)/ms_R800_30_mac.o \
-		$(BUILD_DIR)/ms_R800_flag_mac.o \
+		$(CORE_OBJS) \
 		$(BUILD_DIR)/ms_iomap.o \
 		$(BUILD_DIR)/ms_iomap_mac.o \
 		$(BUILD_DIR)/ms_sysvalue_mac.o \
@@ -132,8 +152,7 @@ OBJS =	$(BUILD_DIR)/msboot_mac.o \
 
 OBJS_DEBUG = $(BUILD_DIR)/msboot_mac.o \
 		$(BUILD_DIR)/ms_d.o \
-		$(BUILD_DIR)/ms_R800_30_mac_d.o \
-		$(BUILD_DIR)/ms_R800_flag_mac_d.o \
+		$(CORE_OBJS_DEBUG) \
 		$(BUILD_DIR)/ms_iomap_d.o \
 		$(BUILD_DIR)/ms_iomap_mac_d.o \
 		$(BUILD_DIR)/ms_sysvalue_mac_d.o \
@@ -193,14 +212,30 @@ OBJS_DEBUG = $(BUILD_DIR)/msboot_mac.o \
 		$(BUILD_DIR)/ms_disk_9scdrv_d.o \
 		$(BUILD_DIR)/ms_disk_9scdrv_mac_d.o
 
-all: update_version copy_to_target_all 
+all: check-cpu update_version copy_to_target_all
+
+# CPU コア以外の .has が 68000 で動くこと (68020 以降の CPU 指定が紛れ込んでいないこと) を検査する。
+# 従来のコア (classic) は 68030 専用なので対象外にする。
+# grep -a は必須。付けないと CP932 の文字を含むファイルがバイナリ扱いされ検出できない。
+CHECK_CPU_EXCLUDE = $(SRC_DIR)/ms_R800_30.has $(SRC_DIR)/ms_R800_flag.has
+check-cpu:
+	@ng=0; \
+	for f in `find $(SRC_DIR) -name '*.has' -not -path '*/experiment/*'`; do \
+	    case " $(CHECK_CPU_EXCLUDE) " in *" $$f "*) continue ;; esac ; \
+	    grep -ail '\.cpu[[:space:]]*68000' $$f > /dev/null \
+	      || { echo "$$f : .cpu 68000 の指定がありません" ; ng=1 ; } ; \
+	    grep -ail -e '\.cpu[[:space:]]*680[1-9]0' -e '^[[:space:]]*\.680[1-9]0' $$f > /dev/null \
+	      && { echo "$$f : 68020以降のCPU指定が残っています" ; ng=1 ; } ; \
+	done ; \
+	[ $$ng -eq 0 ] || exit 1
+	@echo "CPU指定OK"
 
 update_version:
 	@./update_version.sh
 
 debug: copy_to_target_debug
 
-.PHONY: test
+.PHONY: test check-cpu
 # roms/ を相対パスで開くため superzazu-z80 ディレクトリで実行する
 test: test/z80test/exe/ms_z80_tests.x
 	cd test/z80test/superzazu-z80 ; run68 ../exe/ms_z80_tests.x

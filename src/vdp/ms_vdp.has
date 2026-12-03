@@ -1,3 +1,4 @@
+	.cpu 68000
 *
 *	Ｍｓｘ Ｓｉｍｕｌａｔｅｒ
 *
@@ -365,7 +366,6 @@ SPRITE_REFRESH_FLAG_FULL	equ	$10
 *	screen12		65536色	512*512
 *
 *
-	.68030
 
 	.text
 	.even
@@ -677,6 +677,7 @@ frame_counter:
 	.dc.b	0
 framerate_count:
 	.dc.b	0
+	.even
 framerate_count_his:
 	.dc.l	$3c3c3c3c	; all 60fps
 
@@ -790,6 +791,7 @@ read_vdp_1:					* ステータスレジスタの読みだし
 	jmp	(a0)
 
 	.data
+	.even
 r_SReg_jpt:
 	.dc.l	r_SReg_0
 	.dc.l	r_SReg_1
@@ -1053,6 +1055,7 @@ set_CReg_Direct:
 *	.d0.w	レジスタ番号		* <-- ワードであることに注意
 *	.d1.b	書き込む値
 	.data
+	.even
 
 w_CReg_jpt:
 	.dc.l	w_R0			* R#0
@@ -1137,6 +1140,7 @@ noregister:
 @@:	.dc.b	'0123456789ABCDEF'
 
 	.data
+	.even
 errms_creg:
 	.dc.b	'おかしなVDPコントロールレジスタに書き込みました。0x'
 number_creg:
@@ -2412,9 +2416,11 @@ w_p_gene_GR1:
 	andi.w	#%00000000_00011111,d2
 	lsr.w	#5,d1
 	lea.l	rewrite_f_0,a0
-	move.l	0(a0,d1.w*4),d0		* rewrite_f_n を読み込み
+	add.w	d1,d1
+	add.w	d1,d1				* × 4 (68000 にはインデックスのスケーリングがない)
+	move.l	0(a0,d1.w),d0		* rewrite_f_n を読み込み
 	bset.l	d2,d0
-	move.l	d0,0(a0,d1.w*4)		* rewrite_f_n へ書き込み
+	move.l	d0,0(a0,d1.w)		* rewrite_f_n へ書き込み
 	rts	
 
 *
@@ -2733,9 +2739,11 @@ w_color_GR2:
 	andi.l	#%00000000_00011111,d2
 	lsr.w	#5,d1
 	lea.l	rewrite_f_0,a0
-	move.l	(a0,d1.w*4),d0		* rewrite_f_n を読み込み
+	add.w	d1,d1
+	add.w	d1,d1				* × 4 (68000 にはインデックスのスケーリングがない)
+	move.l	(a0,d1.w),d0		* rewrite_f_n を読み込み
 	bset.l	d2,d0
-	move.l	d0,(a0,d1.w*4)		* rewrite_f_n へ書き込み
+	move.l	d0,(a0,d1.w)		* rewrite_f_n へ書き込み
 @@:	rts	
 
 w_p_gene_GR2:
@@ -2752,9 +2760,11 @@ w_p_gene_GR2:
 	andi.l	#%00000000_00011111,d2
 	lsr.w	#5,d1
 	lea.l	rewrite_f_0,a0
-	move.l	0(a0,d1.w*4),d0		* rewrite_f_n を読み込み
+	add.w	d1,d1
+	add.w	d1,d1				* × 4 (68000 にはインデックスのスケーリングがない)
+	move.l	0(a0,d1.w),d0		* rewrite_f_n を読み込み
 	bset.l	d2,d0
-	move.l	d0,0(a0,d1.w*4)		* rewrite_f_n へ書き込み
+	move.l	d0,0(a0,d1.w)		* rewrite_f_n へ書き込み
 @@:	rts	
 
 *
@@ -2862,9 +2872,11 @@ w_GRAPHIC4_mac:
 	move.b	d1,d2
 	lsr.w	#4,d2
 	move.w	d2,(a0)				* 上位4ビット
-	move.w	d2,1024*256(a0)			* 円筒スクロール対応
 	move.w	d1,2(a0)			* 下位4ビット
-	move.w	d1,1024*256+2(a0)		* 円筒スクロール対応
+	movea.l	a0,a1				* 円筒スクロール用の複製先 (変位が 16 ビットに収まらないため)
+	adda.l	#1024*256,a1
+	move.w	d2,(a1)				* 円筒スクロール対応
+	move.w	d1,2(a1)			* 円筒スクロール対応
 
 @@:	lea	4(a0),a0			* GRAMアドレスインクリメント
 	movea.l	a0,a2				* GRAM ポインタを退避
@@ -3183,7 +3195,9 @@ w_GRAPHIC7_mac:
 	beq	@f
 	.endif
 	move.w	d1,0(a0)
-	move.w	d1,1024*256(a0)			* 円筒スクロール対応
+	movea.l	a0,a1				* 円筒スクロール用の複製先 (変位が 16 ビットに収まらないため)
+	adda.l	#1024*256,a1
+	move.w	d1,(a1)				* 円筒スクロール対応
 
 @@:	lea	2(a0),a0			* GRAMアドレスインクリメント
 	movea.l	a0,a2				* GRAM ポインタを退避
@@ -3438,6 +3452,7 @@ DO_LMMC_G5:
 	
 
 	.data
+	.even
 
 loop_x:	.dc.w	0
 loop_y:	.dc.w	0
@@ -3514,6 +3529,7 @@ get_D_gram_add_G5:
 ***************************************************************
 
 	.data
+	.even
 
 	.offset	0	*glineの引数構造
 *

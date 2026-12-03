@@ -1,4 +1,4 @@
-	.cpu 68030
+	.cpu 68000
 
 	.include	iocscall.mac
 	.include	doscall.mac
