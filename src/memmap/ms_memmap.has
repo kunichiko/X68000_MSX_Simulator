@@ -26,7 +26,9 @@
 	.xref	write_port_FF
 
 	.xdef	ms_cpu_mem_ptr_array
+	.xdef	ms_cpu_mem_rptr_array,ms_cpu_mem_wptr_array
 	.xdef	ms_memmap_current_ptr
+	.xdef	ms_memmap_current_rptr,ms_memmap_current_wptr
 
 	.xdef	ms_read_mem_8
 	.xdef	ms_read_mem_16
@@ -45,6 +47,18 @@ my_segment_num	equ	2-headerlength	* マッパＲＡＭなどの時の自分の�
 	.text
 
 *******************************************************************
+*（直接アクセス）
+*	ms_cpu_mem_rptr_array / ms_cpu_mem_wptr_array のポインタが NULL でない
+*	ページは、C のドライバを呼ばずに直接読み書きする。NULL のページ、
+*	$FFFF (拡張スロット選択レジスタ)、16 ビットで 8K ページの末尾にかかる
+*	アクセスはドライバを経由する。
+*	make ASEXTRA='-s NO_DIRECT_MEM' でビルドすると、常にドライバを経由する
+*	(従来の動作)。動作がおかしいときに、直接アクセスが原因かを切り分けるため。
+*	直接アクセスの経路では d0-d2 以外のレジスタを壊さない (a1 は退避する)。
+*
+*******************************************************************
+
+*******************************************************************
 *
 *	メモリから 8ビットのデータを読み込むサブルーチン。
 *（引数）
@@ -56,6 +70,24 @@ my_segment_num	equ	2-headerlength	* マッパＲＡＭなどの時の自分の�
 *
 *******************************************************************
 ms_read_mem_8:
+	.ifndef	NO_DIRECT_MEM
+	cmpi.w	#$ffff,d0		* 拡張スロット選択レジスタはドライバ経由
+	beq	rd8_slow
+	move.l	a1,-(sp)
+	move.w	d0,d2
+	andi.w	#$e000,d2
+	rol.w	#5,d2			* d2 = 8K ページ番号 × 4
+	lea	ms_cpu_mem_rptr_array,a1
+	move.l	(a1,d2.w),d2
+	beq	rd8_slow_a1		* NULL ならドライバ経由
+	movea.l	d2,a1
+	move.b	(a1,d0.w),d0		* ページ先頭を引いてあるので、アドレスをそのまま足す
+	movea.l	(sp)+,a1
+	rts
+rd8_slow_a1:
+	movea.l	(sp)+,a1
+rd8_slow:
+	.endif
 	movem.l	d3-d7/a0-a5,-(sp)
 	andi.l	#$ffff,d0
 	move.l	d0,-(sp)
@@ -77,6 +109,24 @@ ms_read_mem_8:
 *
 *******************************************************************
 ms_write_mem_8:
+	.ifndef	NO_DIRECT_MEM
+	cmpi.w	#$ffff,d0		* 拡張スロット選択レジスタはドライバ経由
+	beq	wr8_slow
+	move.l	a1,-(sp)
+	move.w	d0,d2
+	andi.w	#$e000,d2
+	rol.w	#5,d2			* d2 = 8K ページ番号 × 4
+	lea	ms_cpu_mem_wptr_array,a1
+	move.l	(a1,d2.w),d2
+	beq	wr8_slow_a1		* NULL ならドライバ経由
+	movea.l	d2,a1
+	move.b	d1,(a1,d0.w)		* ページ先頭を引いてあるので、アドレスをそのまま足す
+	movea.l	(sp)+,a1
+	rts
+wr8_slow_a1:
+	movea.l	(sp)+,a1
+wr8_slow:
+	.endif
 	movem.l	d3-d7/a0-a5,-(sp)
 	andi.l	#$ff,d1
 	move.l	d1,-(sp)
@@ -100,6 +150,28 @@ ms_write_mem_8:
 *
 *******************************************************************
 ms_read_mem_16:
+	.ifndef	NO_DIRECT_MEM
+	move.l	a1,-(sp)
+	move.w	d0,d2
+	andi.w	#$e000,d2
+	rol.w	#5,d2			* d2 = 8K ページ番号 × 4
+	lea	ms_cpu_mem_rptr_array,a1
+	move.l	(a1,d2.w),d2
+	beq	rd16_slow_a1		* NULL ならドライバ経由
+	movea.l	d2,a1
+	move.w	d0,d2
+	andi.w	#$1fff,d2
+	cmpi.w	#$1ffe,d2		* 8K ページの末尾 ($FFFE/$FFFF を含む) はドライバ経由
+	bcc	rd16_slow_a1		* (メガロムでは隣の 8K がバッファ上で続いていない)
+	adda.w	d0,a1
+	move.b	1(a1),d0		* 上位バイト
+	lsl.w	#8,d0
+	move.b	(a1),d0			* 下位バイト (奇数番地があるので move.w は使えない)
+	movea.l	(sp)+,a1
+	rts
+rd16_slow_a1:
+	movea.l	(sp)+,a1
+	.endif
 	movem.l	d3-d7/a0-a5,-(sp)
 	andi.l	#$ffff,d0
 	move.l	d0,-(sp)
@@ -120,6 +192,29 @@ ms_read_mem_16:
 *
 *******************************************************************
 ms_write_mem_16:
+	.ifndef	NO_DIRECT_MEM
+	move.l	a1,-(sp)
+	move.w	d0,d2
+	andi.w	#$e000,d2
+	rol.w	#5,d2			* d2 = 8K ページ番号 × 4
+	lea	ms_cpu_mem_wptr_array,a1
+	move.l	(a1,d2.w),d2
+	beq	wr16_slow_a1		* NULL ならドライバ経由
+	movea.l	d2,a1
+	move.w	d0,d2
+	andi.w	#$1fff,d2
+	cmpi.w	#$1ffe,d2		* 8K ページの末尾 ($FFFE/$FFFF を含む) はドライバ経由
+	bcc	wr16_slow_a1
+	adda.w	d0,a1
+	move.b	d1,(a1)			* 下位バイト
+	move.w	d1,d2
+	lsr.w	#8,d2
+	move.b	d2,1(a1)		* 上位バイト
+	movea.l	(sp)+,a1
+	rts
+wr16_slow_a1:
+	movea.l	(sp)+,a1
+	.endif
 	movem.l	d3-d7/a0-a5,-(sp)
 	andi.l	#$ffff,d1
 	move.l	d1,-(sp)
@@ -139,18 +234,20 @@ ms_write_mem_16:
 
 ms_memmap_current_ptr:
 	.dc.l	ms_cpu_mem_ptr_array		* Cから参照するためのポインタ
-
+ms_memmap_current_rptr:
+	.dc.l	ms_cpu_mem_rptr_array		* Cから参照するためのポインタ
+ms_memmap_current_wptr:
+	.dc.l	ms_cpu_mem_wptr_array		* Cから参照するためのポインタ
 
 ; CPUから見える8Kバイト単位のメモリのポインタ配列
 ms_cpu_mem_ptr_array:
-	.dc.l	0
-	.dc.l	0
-	.dc.l	0
-	.dc.l	0
-	.dc.l	0
-	.dc.l	0
-	.dc.l	0
-	.dc.l	0
+	.dc.l	0,0,0,0,0,0,0,0
+; データを直接読み書きしてよいページのポインタ配列 (NULL のページは C のドライバを経由する)
+; 16ビットのアドレスをそのまま添字にできるよう、符号付きで見たページ先頭を引いた値が入る
+ms_cpu_mem_rptr_array:
+	.dc.l	0,0,0,0,0,0,0,0
+ms_cpu_mem_wptr_array:
+	.dc.l	0,0,0,0,0,0,0,0
 
 	.text
 
