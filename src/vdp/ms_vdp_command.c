@@ -142,6 +142,37 @@ inline uint16_t* to_gram(ms_vdp_t* vdp, uint32_t vaddr, int mod) {
     }
 }
 
+/*
+        GRAM の書き込み先を 2 つ求める (to_gram が返す位置からのワード数)。
+        どちらにも同じ値を書けばよい。2 つが同じなら 1 か所に二度書くだけで無害。
+
+        ・256 ドットモード: 円筒スクロール用にもう 1 か所 (256*512 ワード先) へ書く
+        ・SCREEN 6/7: MSX の 1 ラインは GR の 2 行にあたる。どの行に描くかは
+          ページとインターレースの状態で決まる (ms_vdp.c の ms_vdp_gram_line_ofs)
+ */
+static inline void gram_targets(ms_vdp_t* vdp, uint32_t vaddr, int* g1, int* g2) {
+    int page;
+    if (vdp->ms_vdp_current_mode->crt_width == 256) {
+        *g1 = 0;
+        *g2 = 256 * 512;
+        return;
+    }
+    switch (vdp->crt_mode) {
+    case CRT_MODE_GRAPHIC5:
+        page = (vaddr >> 15) & 3;
+        break;
+    case CRT_MODE_GRAPHIC6:
+        page = (vaddr >> 16) & 1;
+        break;
+    default:
+        *g1 = 0;
+        *g2 = 0;
+        return;
+    }
+    *g1 = ms_vdp_gram_line_ofs[page * 2 + 0] / 2;  // バイト → ワード
+    *g2 = ms_vdp_gram_line_ofs[page * 2 + 1] / 2;
+}
+
 inline uint8_t logical_operation(uint8_t dst, uint8_t src, uint8_t logiop) {
     switch (logiop) {
     case 0x0:  // IMP
@@ -239,8 +270,10 @@ void cmd_PSET_exe(ms_vdp_t* vdp, uint16_t x, uint16_t y, uint8_t color, uint8_t 
     if (write_vram_logical(vdp, vaddr, vamod, dst)) {
         // GRAMに書き込む
         uint16_t* gram = to_gram(vdp, vaddr, vamod);
-        gram[0] = dst;
-        if (vdp->ms_vdp_current_mode->crt_width == 256) gram[256 * 512] = dst;
+        int g1, g2;
+        gram_targets(vdp, vaddr, &g1, &g2);
+        gram[g1] = dst;
+        gram[g2] = dst;
     }
 }
 
@@ -357,9 +390,6 @@ void cmd_LMMV(ms_vdp_t* vdp, uint8_t cmd, uint8_t logiop) {
     }
 
     int crt_width = vdp->ms_vdp_current_mode->crt_width;
-    /* 256 ドットモードは円筒スクロール用にもう 1 か所へ同じ値を書く。
-       書き先の差分を先に求めておくと、内側のループから分岐が消える。 */
-    int dup = (crt_width == 256) ? (256 * 512) : 0;
     int dots_per_byte = vdp->ms_vdp_current_mode->dots_per_byte;
     int bits_per_dot = vdp->ms_vdp_current_mode->bits_per_dot;
     uint8_t DIX = vdp->arg & 0x04;
@@ -383,6 +413,9 @@ void cmd_LMMV(ms_vdp_t* vdp, uint8_t cmd, uint8_t logiop) {
         dst_vram_addr = dst_vram_addr_mod >> dpb_shift;
         dst_mod = dst_vram_addr_mod & dpb_mask;
         uint16_t* gram = to_gram(vdp, dst_vram_addr, dst_mod);
+        // 書き込み先は行ごとに決まる。先に求めておくと内側のループから分岐が消える
+        int g1, g2;
+        gram_targets(vdp, dst_vram_addr, &g1, &g2);
         for (x = 0; x < nx; x += 1) {  // 1ドットずつ処理
             dst_vram_addr = dst_vram_addr_mod >> dpb_shift;
             dst_mod = dst_vram_addr_mod & dpb_mask;
@@ -393,8 +426,8 @@ void cmd_LMMV(ms_vdp_t* vdp, uint8_t cmd, uint8_t logiop) {
             // VRAMに書き込む
             if (write_vram_logical(vdp, dst_vram_addr, dst_mod, dst)) {
                 // GRAMに書き込む
-                *gram = dst;
-                gram[dup] = dst;  /* dup==0 なら同じ場所へ二度書くだけで無害 */
+                gram[g1] = dst;
+                gram[g2] = dst;
             }
             // DIXに従ってVRAMアドレスを更新
             if (DIX == 0) {
@@ -434,9 +467,6 @@ void cmd_LMMM(ms_vdp_t* vdp, uint8_t cmd, uint8_t logiop) {
     }
 
     int crt_width = vdp->ms_vdp_current_mode->crt_width;
-    /* 256 ドットモードは円筒スクロール用にもう 1 か所へ同じ値を書く。
-       書き先の差分を先に求めておくと、内側のループから分岐が消える。 */
-    int dup = (crt_width == 256) ? (256 * 512) : 0;
     int dots_per_byte = vdp->ms_vdp_current_mode->dots_per_byte;
     int bits_per_dot = vdp->ms_vdp_current_mode->bits_per_dot;
 
@@ -461,6 +491,9 @@ void cmd_LMMM(ms_vdp_t* vdp, uint8_t cmd, uint8_t logiop) {
         dst_vram_addr = dst_vram_addr_mod >> dpb_shift;
         dst_mod = dst_vram_addr_mod & dpb_mask;
         uint16_t* gram = to_gram(vdp, dst_vram_addr, dst_mod);
+        // 書き込み先は行ごとに決まる。先に求めておくと内側のループから分岐が消える
+        int g1, g2;
+        gram_targets(vdp, dst_vram_addr, &g1, &g2);
         for (x = 0; x < vdp->nx; x += 1) {  // 1ドットずつ処理
             src_vram_addr = src_vram_addr_mod >> dpb_shift;
             dst_vram_addr = dst_vram_addr_mod >> dpb_shift;
@@ -474,8 +507,8 @@ void cmd_LMMM(ms_vdp_t* vdp, uint8_t cmd, uint8_t logiop) {
             // VRAMに書き込む
             if (write_vram_logical(vdp, dst_vram_addr, dst_mod, dst)) {
                 // GRAMに書き込む
-                *gram = dst;
-                gram[dup] = dst;  /* dup==0 なら同じ場所へ二度書くだけで無害 */
+                gram[g1] = dst;
+                gram[g2] = dst;
             }
             // VRAMアドレスを更新（歩幅は DIX から求めてある）
             src_vram_addr_mod += dstep;
@@ -550,8 +583,10 @@ void cmd_LMMC_exe(ms_vdp_t* vdp, uint8_t value) {
     // VRAMに書き込む
     if (write_vram_logical(vdp, vaddr, vamod, dst)) {
         // GRAMに書き込む
-        *gram = dst;
-        if (vdp->ms_vdp_current_mode->crt_width == 256) gram[256 * 512] = dst;
+        int g1, g2;
+        gram_targets(vdp, vaddr, &g1, &g2);
+        gram[g1] = dst;
+        gram[g2] = dst;
     }
 
     vdp->s02 |= 0x80;  // TRビットをセット
@@ -606,9 +641,6 @@ void cmd_HMMV(ms_vdp_t* vdp, uint8_t cmd) {
 
     // 高速化のためのキャッシュ
     int crt_width = vdp->ms_vdp_current_mode->crt_width;
-    /* 256 ドットモードは円筒スクロール用にもう 1 か所へ同じ値を書く。
-       書き先の差分を先に求めておくと、内側のループから分岐が消える。 */
-    int dup = (crt_width == 256) ? (256 * 512) : 0;
     int dots_per_byte = vdp->ms_vdp_current_mode->dots_per_byte;
     int bits_per_dot = vdp->ms_vdp_current_mode->bits_per_dot;
     uint8_t* vram = vdp->vram;
@@ -627,6 +659,8 @@ void cmd_HMMV(ms_vdp_t* vdp, uint8_t cmd) {
     int x, y, i;
     for (y = 0; y < ny; y++) {
         uint16_t* gram = to_gram(vdp, dst_vram_addr, 0);
+        int g1, g2;
+        gram_targets(vdp, dst_vram_addr, &g1, &g2);
         for (x = 0; x < nx; x += dots_per_byte) {
             uint8_t data = clr;
             // VRAMに書き込む
@@ -635,8 +669,8 @@ void cmd_HMMV(ms_vdp_t* vdp, uint8_t cmd) {
                 // GRAMに書き込む
                 for (i = 0; i < dots_per_byte; i++) {
                     uint16_t dst = (data >> ((dots_per_byte - 1 - i) * bits_per_dot)) & ((1 << bits_per_dot) - 1);
-                    gram[0 + i] = dst;
-                    gram[dup + i] = dst;  /* dup==0 なら同じ場所へ二度書くだけで無害 */
+                    gram[g1 + i] = dst;
+                    gram[g2 + i] = dst;
                 }
             }
             // DIXに従ってVRAMアドレスを更新
@@ -675,9 +709,6 @@ void cmd_YMMM(ms_vdp_t* vdp, uint8_t cmd) {
     }
     // 高速化のためのキャッシュ
     int crt_width = vdp->ms_vdp_current_mode->crt_width;
-    /* 256 ドットモードは円筒スクロール用にもう 1 か所へ同じ値を書く。
-       書き先の差分を先に求めておくと、内側のループから分岐が消える。 */
-    int dup = (crt_width == 256) ? (256 * 512) : 0;
     int dots_per_byte = vdp->ms_vdp_current_mode->dots_per_byte;
     int bits_per_dot = vdp->ms_vdp_current_mode->bits_per_dot;
     uint8_t* vram = vdp->vram;
@@ -697,6 +728,8 @@ void cmd_YMMM(ms_vdp_t* vdp, uint8_t cmd) {
     int x, y, i;
     for (y = 0; y < ny; y++) {
         uint16_t* gram = to_gram(vdp, dst_vram_addr, 0);
+        int g1, g2;
+        gram_targets(vdp, dst_vram_addr, &g1, &g2);
         for (x = 0; x < nx; x += dots_per_byte) {  // dots_per_byte ドット分ずつ(1バイトずつ)処理
             uint8_t data = vram[src_vram_addr];
             // VRAMに書き込む
@@ -705,8 +738,8 @@ void cmd_YMMM(ms_vdp_t* vdp, uint8_t cmd) {
                 // GRAMに書き込む
                 for (i = 0; i < dots_per_byte; i++) {
                     uint16_t dst = (data >> ((dots_per_byte - 1 - i) * bits_per_dot)) & ((1 << bits_per_dot) - 1);
-                    gram[0 + i] = dst;
-                    gram[dup + i] = dst;  /* dup==0 なら同じ場所へ二度書くだけで無害 */
+                    gram[g1 + i] = dst;
+                    gram[g2 + i] = dst;
                 }
             }
             // DIXに従ってVRAMアドレスを更新
@@ -829,6 +862,8 @@ int cmd_HMMM_exe(ms_vdp_t* vdp) {
             return 1;
         }
         uint16_t* gram = to_gram(vdp, dst_vram_addr, 0);
+        int g1, g2;
+        gram_targets(vdp, dst_vram_addr, &g1, &g2);
         for (x = 0; x < nx; x += dots_per_byte) {  // dots_per_byte ドット分ずつ(1バイトずつ)処理
             byte_count++;
             uint8_t data = vram[src_vram_addr];
@@ -839,14 +874,14 @@ int cmd_HMMM_exe(ms_vdp_t* vdp) {
                 if (dots_per_byte == 2) {
                     // 4bit/ドット。上位・下位ニブルを取り出すだけなので、2 ドットを 32bit でまとめて書く
                     uint32_t two = ((uint32_t)(data >> 4) << 16) | (uint32_t)(data & 0x0f);
-                    *(uint32_t*)gram = two;
-                    if (crt_width == 256) *(uint32_t*)(gram + 256 * 512) = two;
+                    *(uint32_t*)(gram + g1) = two;
+                    *(uint32_t*)(gram + g2) = two;
                 } else {
                     for (i = dots_per_byte - 1; i >= 0; i--) {
                         uint16_t dst = data & dotmask;
                         data >>= bits_per_dot;
-                        gram[0 + i] = dst;
-                        if (crt_width == 256) gram[256 * 512 + i] = dst;
+                        gram[g1 + i] = dst;
+                        gram[g2 + i] = dst;
                     }
                 }
             }
@@ -929,10 +964,12 @@ void cmd_HMMC_exe(ms_vdp_t* vdp, uint8_t value) {
     vdp->vram[vaddr] = value;  // vdp->clr と同じ値のはず
     // GRAMに書き込む
     int i;
+    int g1, g2;
+    gram_targets(vdp, vaddr, &g1, &g2);
     for (i = 0; i < dots_per_byte; i++) {
         uint16_t dst = (value >> ((dots_per_byte - 1 - i) * bits_per_dot)) & ((1 << bits_per_dot) - 1);
-        gram[0] = dst;
-        if (vdp->ms_vdp_current_mode->crt_width == 256) gram[256 * 512] = dst;
+        gram[g1] = dst;
+        gram[g2] = dst;
         gram++;
     }
 

@@ -30,6 +30,7 @@
 	.xref	ms_vdp_slice_exec
 	.xref	ms_vdp_vsync_draw
 	.xref	ms_vdp_sprite_sync_pcg_shadow
+	.xref	ms_vdp_gram_line_ofs	* SCREEN 6/7 の GRAM の書き込み先 (ms_vdp.c)
 
 	;.xdef	ms_vdp
 	; functions
@@ -2809,24 +2810,41 @@ w_GRAPHIC5_mac:
 	beq	@f
 	.endif
 
+	; MSX の 1 ラインは GR の 2 行にあたる。どの行に描くかはページごとに
+	; ms_vdp_gram_line_ofs (ms_vdp.c) が決める (ノンインターレースなら両方、
+	; インターレースなら偶数ページは偶数行、奇数ページは奇数行だけ)
+	move.l	d0,d3
+	lsr.l	#8,d3
+	lsr.l	#5,d3				* d3 = VRAMアドレス >> 13
+	andi.w	#%1100,d3			* ページ番号(0-3) × 4
+	lea.l	ms_vdp_gram_line_ofs,a1
+	movea.w	0(a1,d3.w),a2
+	movea.w	2(a1,d3.w),a1
+	adda.l	a0,a2				* a2 = 1 つ目の書き込み先
+	adda.l	a0,a1				* a1 = 2 つ目の書き込み先
+
 	move.b	d1,d2
 	andi.w	#%11000000,d2
 	lsr.w	#6,d2
-	move.w	d2,(a0)
+	move.w	d2,(a2)
+	move.w	d2,(a1)
 
 	move.b	d1,d2
 	andi.w	#%00110000,d2
 	lsr.w	#4,d2
-	move.w	d2,2(a0)
+	move.w	d2,2(a2)
+	move.w	d2,2(a1)
 
 	move.b	d1,d2
 	andi.w	#%00001100,d2
 	lsr.w	#2,d2
-	move.w	d2,4(a0)
+	move.w	d2,4(a2)
+	move.w	d2,4(a1)
 
 	move.b	d1,d2
 	andi.w	#%00000011,d2
-	move.w	d2,6(a0)
+	move.w	d2,6(a2)
+	move.w	d2,6(a1)
 
 @@:	lea	8(a0),a0			* GRAMアドレスインクリメント
 	move.l	a0,-(sp)
@@ -2927,10 +2945,25 @@ w_GRAPHIC6_mac:
 	beq	@f
 	.endif
 
+	; MSX の 1 ラインは GR の 2 行にあたる。どの行に描くかはページごとに
+	; ms_vdp_gram_line_ofs (ms_vdp.c) が決める (w_GRAPHIC5_mac と同じ)
+	move.l	d0,d3
+	swap	d3
+	andi.w	#%0001,d3			* ページ番号(0-1)
+	add.w	d3,d3
+	add.w	d3,d3				* × 4
+	lea.l	ms_vdp_gram_line_ofs,a1
+	movea.w	0(a1,d3.w),a2
+	movea.w	2(a1,d3.w),a1
+	adda.l	a0,a2				* a2 = 1 つ目の書き込み先
+	adda.l	a0,a1				* a1 = 2 つ目の書き込み先
+
 	move.b	d1,d2
 	lsr.w	#4,d2
-	move.w	d2,0(a0)			* 上位4ビット(左側ピクセル)の書き込み
-	move.w	d1,2(a0)			* 下位4ビット(右側ピクセル)の書き込み
+	move.w	d2,0(a2)			* 上位4ビット(左側ピクセル)の書き込み
+	move.w	d2,0(a1)
+	move.w	d1,2(a2)			* 下位4ビット(右側ピクセル)の書き込み
+	move.w	d1,2(a1)
 
 @@:	lea	4(a0),a0			* GRAMアドレスインクリメント
 	move.l	a0,-(sp)
