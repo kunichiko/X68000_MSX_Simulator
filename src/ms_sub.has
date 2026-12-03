@@ -29,7 +29,6 @@
 	.xdef	ms_vdp_int
 	.xdef	ms_cpu_int
 	.xdef	framerate_control
-	.xdef	host_line
 
 headerlength	equ	8
 
@@ -258,8 +257,6 @@ ms_iocs_ledctrl:
 
 framerate_control:
 	.dc.l	$ffffffff	* $ffffffff: auto, $0: none, other: count
-host_line:
-	.dc.w	200
 original:
 	.dc.l	0
 

@@ -28,6 +28,7 @@
 	; ダミー構造体を指しておけば呼ばれない。
 	.xdef	ms_vdp_shared
 	.xdef	ms_vdp_slice_exec
+	.xdef	ms_vdp_draw_on_int_return
 
 	.text
 
@@ -95,6 +96,10 @@ ms_vdp_dummy:
 
 ; VDPコマンドの時分割実行のスタブ (上記の理由で呼ばれない)
 ms_vdp_slice_exec:
+	rts
+
+; Z80 が割り込みから戻った時の画面更新の通知のスタブ (VDP を持たないので何もしない)
+ms_vdp_draw_on_int_return:
 	rts
 
 
